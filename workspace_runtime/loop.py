@@ -155,8 +155,27 @@ class EventLoop:
         self.submit(AddNode(pid, None, "Planner", inputs, [], gid, pid))
 
     def _planner_view(self, event) -> dict:
-        # Minimal view for bootstrap/expansion; repair enriches this in Task 4.
-        return {"reason": event.reason, "scope": event.scope_hint}
+        if event.reason != "REPAIR":
+            return {"reason": event.reason, "scope": event.scope_hint}
+        scope = event.scope_hint or {}
+        cone = set(scope.get("cone", []))
+        cancelled = []
+        survivor_ids = set()
+        for nid in cone:
+            rec = self.ws.nodes.get(nid)
+            if rec is None:
+                continue
+            cancelled.append({"id": nid, "node_type": rec.node_type,
+                              "inputs": rec.inputs, "deps": list(rec.deps)})
+            for d in rec.deps:
+                if d not in cone:
+                    survivor_ids.add(d)          # depended-on, outside the cone
+        survivors = {}
+        for d in survivor_ids:
+            rec = self.ws.nodes.get(d)
+            if rec is not None and rec.status == Status.COMPLETE:
+                survivors[d] = rec.result
+        return {"reason": "REPAIR", "cancelled": cancelled, "survivors": survivors}
 
     def _drain_pending(self) -> None:
         still = []
