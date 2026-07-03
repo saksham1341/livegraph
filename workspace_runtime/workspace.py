@@ -1,5 +1,5 @@
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from workspace_runtime.events import (
     Status, AddNode, UpdateNode, DeleteNode, AddEdge, DeleteEdge,
     GraphCreated, NodeComplete, NodeFailed, NodeCancelled, GraphComplete,
@@ -99,3 +99,14 @@ class Workspace:
             for gid, o in self.owners.items():
                 if o[0] == rec.node_id:
                     o[1] = False  # dormant
+
+    def compute_cone(self, node_id: str) -> set[str]:
+        cone = {node_id}
+        frontier = list(self.rev_deps.get(node_id, set()))
+        while frontier:
+            n = frontier.pop()
+            if n in cone:
+                continue
+            cone.add(n)
+            frontier.extend(self.rev_deps.get(n, set()))
+        return cone
