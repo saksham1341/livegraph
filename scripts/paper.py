@@ -9,6 +9,7 @@ from workspace_runtime.events import (
     NeedPlanner, AddNode, NodeComplete, NodeFailed, NodeCancelled, GraphComplete,
 )
 from paper.tools import register_paper_tools
+from workspace_runtime import planning
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGPATH = os.path.join(ROOT, "paper.log")
@@ -55,6 +56,7 @@ async def main():
         pass
     _load_dotenv()
     register_paper_tools()
+    planning.set_system_prompt("")   # pure-I/O for now; put planner guidance here if needed
     hub = DashboardHub()
     current = {"task": None}
 

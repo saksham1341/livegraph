@@ -21,3 +21,11 @@ def test_default_planner_is_the_framework_streaming_planner():
     import workspace_runtime.planning as pl
     pl._PLANNER = None
     assert get_planner() is planning.streaming_llm_planner
+
+
+def test_developer_system_prompt_is_appended_and_resettable():
+    planning.set_system_prompt("APP GUIDANCE XYZ")
+    for reason in ("BOOTSTRAP", "REPAIR", "EXPANSION"):
+        assert "APP GUIDANCE XYZ" in planning._system_prompt(reason)
+    planning.set_system_prompt("")                    # empty -> pure framework prompt
+    assert "APP GUIDANCE XYZ" not in planning._system_prompt("BOOTSTRAP")

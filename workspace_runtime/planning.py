@@ -83,7 +83,9 @@ runtime output — never in `parent`. Emit an empty batch if this line is done.
 
 
 def _system_prompt(reason) -> str:
-    return {"REPAIR": _REPAIR, "EXPANSION": _EXPANSION}.get(reason, _BASE)
+    base = {"REPAIR": _REPAIR, "EXPANSION": _EXPANSION}.get(reason, _BASE)
+    dev = _DEV_PROMPT.strip()
+    return base + ("\n\n--- APPLICATION GUIDANCE ---\n" + dev if dev else "")
 
 
 def _user_prompt(goal: str, view: dict) -> str:
@@ -108,6 +110,20 @@ def _user_prompt(goal: str, view: dict) -> str:
 # tests inject deterministic stubs. A developer normally leaves this alone.
 # --------------------------------------------------------------------------- #
 _PLANNER = None
+_DEV_PROMPT = ""
+
+
+def set_system_prompt(text: str) -> None:
+    """Developer hook: a single guidance string appended to the planner's system prompt
+    for EVERY round (bootstrap/repair/expansion). Lets an app steer composition without
+    touching tool descriptions or the framework. Empty by default -- fill only if the
+    pure-I/O catalog does not compose well on its own."""
+    global _DEV_PROMPT
+    _DEV_PROMPT = text or ""
+
+
+def get_system_prompt() -> str:
+    return _DEV_PROMPT
 
 
 def set_planner(fn) -> None:

@@ -5,10 +5,11 @@ A single serialized event loop authors and runs a dependency graph of work: an L
 complete, and a failure re-plans only its downstream cone while independent results
 survive. The framework is domain-agnostic; a developer supplies a tool catalog + a goal.
 
-The developer does exactly three things:
-  1. Register the tools    -- register_tool(node_type, impl, description=..., inputs=...)
-  2. Attach the listeners  -- loop.subscribe(fn)   (e.g. a dashboard hub or a logger)
-  3. Invoke with the goal  -- loop.goal = "..."; await loop.run_until_idle()
+The developer does exactly these things:
+  1. Register the tools     -- register_tool(node_type, impl, description=..., inputs=...)
+  2. (optional) Guide the planner -- planning.set_system_prompt("...")   (empty = pure I/O)
+  3. Attach the listeners   -- loop.subscribe(fn)   (e.g. a dashboard hub or a logger)
+  4. Invoke with the goal   -- loop.goal = "..."; await loop.run_until_idle()
 
 Everything else -- the planner (generic bootstrap/repair/expansion prompts), the event
 loop, cone repair, streaming emission -- is the framework's. The developer never writes
