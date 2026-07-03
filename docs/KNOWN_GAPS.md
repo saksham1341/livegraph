@@ -1,28 +1,31 @@
 # Known Gaps & Deferred Seams — Workspace Runtime
 
-Status after **Plan 1 (core)** + **Plan 2 (LLM planner)**. Suite: 47 tests green. Nothing here is a reachable bug in the tested surface; these are conscious deferrals with their fix location.
+Status after **Plan 1 (core)** + **Plan 2 (LLM planner)** + **Plan 3 (dashboard)**. Suite: 55 tests green. Nothing here is a reachable bug in the tested surface; these are conscious deferrals with their fix location.
 
 ## Closed in Plan 2 (LLM planner)
+- **#1 graph auto-minting on parentless emit** — CLOSED (`_planner_add_node` mints graph + `GraphCreated`, self-admits).
+- **#2 write-locality on all intent mutations** — CLOSED (`_admit` guards all five intent types; planners today only add nodes, so the Update/Delete/Edge branches are defensive).
+- **#3 survivor reuse by repair** — CLOSED (repair `_planner_view` exposes cone + surviving COMPLETE results; repair planner deps on survivor ids).
+- **Dangling planner ref → silent stall** — CLOSED (whole-batch ref validation before emit; bad ref fails the planner cleanly → repair).
 
-- **#1 Runtime graph auto-minting on parentless emit** — CLOSED. `EventLoop._planner_add_node` mints a graph + `GraphCreated(gid, owner=planner)` before the `AddNode`, so a planner-rooted new graph is owned and self-admits.
-- **#2 Write-locality on all intent mutations** — CLOSED. `_admit` now guards `AddNode`/`UpdateNode`/`DeleteNode`/`AddEdge`/`DeleteEdge` (emitter-None runtime facts exempt). (Only `add_node`/`add_expansion_point` are exposed to planners today, so the Update/Delete/Edge branches are defensive — exercised by direct-submit tests, not yet by a planner path.)
-- **#3 Survivor reuse by repair** — CLOSED. Repair `_planner_view` exposes the cancelled cone + surviving (depended-on ∧ outside-cone ∧ COMPLETE) results; the repair planner deps on survivor real ids (validated, pass-through).
-- **Dangling planner ref → silent stall** — CLOSED (429bae4). A planner batch ref (dep/parent/watch) to an unknown id is validated before emit; a bad ref fails the planner cleanly → repair, instead of stalling a node at PENDING forever.
-
-## Prerequisite for Plan 3 (Dashboard)
-
-- **`GRAPH_COMPLETE` is never emitted** (spec §8). Defined with a no-op apply-case but the loop never emits it when a graph's nodes all reach terminal. Not covered by any acceptance test (observability-only). **Fix in Plan 3** (the dashboard wants it for "graph done" rendering): in the terminal path, emit `GraphComplete(graph_id)` when all nodes in that graph are terminal.
+## Closed in Plan 3 (dashboard)
+- **`GRAPH_COMPLETE` emission** (was the Plan-3 prerequisite) — CLOSED. Emitted once per graph when all its nodes reach terminal (COMPLETE/FAILED/CANCELLED); observability only (`apply` is a no-op, replay unaffected).
+- **Subscriber isolation** — HARDENED. `run_until_idle` wraps each subscriber callback in try/except, so an observer (dashboard/narrator) can never crash the runtime — the "observation-only" guarantee is now enforced, not just conventional.
 
 ## Acceptable-for-now (latent / by design) — revisit if the path is used
-
-- **`DeleteEdge` / `DeleteNode` non-reversing folds** — unreachable (no producer emits them, and planners have no delete API). Fix before edge/node deletion is ever used.
+- **DashboardHub unbounded per-subscriber queue + unbounded replay buffer** — fine for the localhost demo (hundreds–low-thousands of events, socket drains fast); for a long-running production observability layer, bound the queue and use a ring buffer / per-graph compaction for the replay buffer. Safe to bound the queue now that subscriber dispatch is isolated (a `QueueFull` on `put_nowait` is caught and dropped rather than crashing the loop).
+- **`DeleteEdge`/`DeleteNode` non-reversing folds** — unreachable (no producer; planners have no delete API). Fix before edge/node deletion is used.
 - **`UpdateNode` unguarded `setattr`** — the loop uses it only for `status`.
-- **Cone coalescing is queue-time only** — two overlapping failures coalesce only if the first was queued (live owner); a dormant-owner first failure executes immediately, so a second overlapping failure spawns a second repair. Typical (both-while-live) path is tested.
-- **Repair liveness-gate asymmetry** — `_handle_failure` gates on the failed node's own graph; `_drain_pending` on the whole cone. Bounded blast radius; reconsider with partial repair.
+- **Cone coalescing is queue-time only** — a dormant-owner first failure executes immediately; a second overlapping failure spawns a second repair. Typical (both-while-live) path is tested.
+- **Repair liveness-gate asymmetry** — `_handle_failure` gates on the failed node's own graph; `_drain_pending` on the whole cone. Bounded blast radius.
 - **`workspace_state_signature` omits `deps`/`inputs`** — pure folds of the same log; replay can't diverge on them.
 - **`alloc_graph`/`alloc_node` can collide with test-supplied ids** — test artifact; real usage flows all ids through `alloc_*`.
-- **`_pending_graph` never pruned** (Plan 2) — memory only; node ids are monotonic so no correctness issue.
-- **EXPANSION convergence relies on the model honoring "bounded"** (Plan 2) — an ever-expanding planner is backstopped by `max_events` (raises loudly), not silently. Real termination pressure is a planner-prompt/fleet concern (RFC-006).
+- **`_pending_graph` never pruned** — memory only; monotonic ids.
+- **EXPANSION convergence relies on the model honoring "bounded"** — backstopped by `max_events` (raises loudly), not silently.
+- **`_maybe_graph_complete` assumes graphs are append-closed once terminal** — a graph never re-emits `GRAPH_COMPLETE`. True today (repairs root new graphs, never re-add into a completed graph).
+
+## Remaining follow-on
+- **Plan 4 — Deep Research showcase:** real `web_search`/`fetch`/`extract` tools + a research planner prompt + entrypoint (turns `scripts/run_dashboard.py --real` and `scripts/smoke_planner.py` into a real end-to-end research demo). This is the last piece to make the `--real` dashboard do actual web research instead of echo-stub tools.
 
 ## Larger deferred work
 - **RFC-006 Planner Fleets** — bounded pool, triage classes, specialized planner types, cooperative abort, partial (sub-graph) repair, logical-dep reconnection.
