@@ -1,46 +1,44 @@
-"""Deep Research showcase (Plan 4): a real question, planned by a real LLM, executed
-with real web search + fetch + LLM extract/synthesis, on the live dashboard. Repair
-self-heals on a real plan.
+"""Deep Research showcase (goal-driven dashboard).
 
-  uv run python scripts/research.py "your question"
-  uv run python scripts/research.py --inject-failure "your question"
+  uv run python scripts/research.py                 # open the dashboard, type a goal
+  uv run python scripts/research.py "your question"  # also auto-invokes that goal
+  uv run python scripts/research.py --inject-failure ...
 
-Needs .env with SERPER_API_KEY + AWS Bedrock creds. Open http://127.0.0.1:$DASH_PORT.
+The developer's job here is only: register the tools, attach a listener (logger), and
+let the framework dashboard invoke goals. Open http://127.0.0.1:$DASH_PORT.
 """
-import asyncio, sys, os
+import asyncio, sys, os, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import uvicorn
-from workspace_runtime.workspace import Workspace
-from workspace_runtime.loop import EventLoop
-from workspace_runtime import planning
-import workspace_runtime.planner_node  # registers "Planner"
 from workspace_runtime.dashboard.hub import DashboardHub
-from workspace_runtime.dashboard.server import make_app
-from research.tools import register_research_tools
-from research import backends
-import time
+from workspace_runtime.dashboard.server import make_app, run_goal
 from workspace_runtime.events import (
     NeedPlanner, AddNode, NodeComplete, NodeFailed, NodeCancelled, GraphComplete,
 )
+from research.tools import register_research_tools
+from research import backends
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOGPATH = os.path.join(ROOT, "research.log")
+ANSWERPATH = os.path.join(ROOT, "research_answer.md")
 
 
-def _make_logger(ws, logf):
+def _make_logger(logf):
+    types = {}
     def log(msg):
         line = f"[{time.strftime('%H:%M:%S')}] {msg}"
-        print(line, flush=True)
-        logf.write(line + "\n"); logf.flush()
+        print(line, flush=True); logf.write(line + "\n"); logf.flush()
     def on(e):
         if isinstance(e, NeedPlanner):
             log(f"planner needed -> {e.reason}")
         elif isinstance(e, AddNode):
+            types[e.node_id] = e.node_type
             extra = f"  q={e.inputs.get('query')!r}" if e.inputs.get("query") else ""
             log(f"  + {e.node_type} [{e.node_id}] deps={e.deps}{extra}")
         elif isinstance(e, NodeComplete):
-            t = ws.nodes[e.node_id].node_type if e.node_id in ws.nodes else "?"
-            log(f"  DONE {t} [{e.node_id}]")
+            log(f"  DONE {types.get(e.node_id, '?')} [{e.node_id}]")
         elif isinstance(e, NodeFailed):
-            t = ws.nodes[e.node_id].node_type if e.node_id in ws.nodes else "?"
-            log(f"  FAIL {t} [{e.node_id}]: {e.error[:90]}")
+            log(f"  FAIL {types.get(e.node_id, '?')} [{e.node_id}]: {e.error[:90]}")
         elif isinstance(e, NodeCancelled):
             log(f"  cancelled [{e.node_id}]")
         elif isinstance(e, GraphComplete):
@@ -49,7 +47,7 @@ def _make_logger(ws, logf):
 
 
 def _load_dotenv(name=".env"):
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), name)
+    p = os.path.join(ROOT, name)
     if not os.path.exists(p):
         return
     for line in open(p):
@@ -60,11 +58,8 @@ def _load_dotenv(name=".env"):
 
 
 def _inject_first_extract_failure():
-    """Fail the first extract call once (a realistic model hiccup), then heal. The
-    failure is real to the runtime; only the trigger is controlled so the demo is
-    reliable. The cone repair and the LLM re-plan around survivors are genuine.
-    Targets extract (a single LLM call) rather than fetch, whose multi-source
-    fallback would otherwise mask an injected failure."""
+    """Fail the first extract call once (a realistic model hiccup), then heal -- the
+    cone repair and LLM re-plan around survivors are genuine."""
     from research.tools import EXTRACT_SYS
     real = backends._llm
     state = {"tripped": False}
@@ -82,53 +77,40 @@ async def main():
     except Exception:
         pass
     _load_dotenv()
-    inject = "--inject-failure" in sys.argv
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    question = args[0] if args else (
-        "What are the practical tradeoffs between quicksort, mergesort, and heapsort?")
-
-    register_research_tools()
-    if inject:
+    register_research_tools()                       # 1. register the tools
+    if "--inject-failure" in sys.argv:
         _inject_first_extract_failure()
 
     hub = DashboardHub()
-    ws = Workspace(); loop = EventLoop(ws); loop.max_events = 400  # hard backstop against any repair storm
-    loop.subscribe(hub.publish)
-    logf = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                             "research.log"), "w")
-    loop.subscribe(_make_logger(ws, logf))
-    loop.goal = question
-    # NOTE: the developer does NOT choose or configure a planner. The framework's
-    # generic streaming planner runs by default -- it reads the registered tool
-    # catalog + the goal and composes the graph itself.
+    current = {"task": None}
+
+    async def on_invoke(goal):                      # 3. invoke with a goal (from the UI)
+        prev = current["task"]
+        if prev and not prev.done():
+            prev.cancel()
+        hub.reset()
+        logf = open(LOGPATH, "w")
+        async def _run():
+            ws = await run_goal(goal, hub, [_make_logger(logf)])   # 2. attach listener
+            answers = [r.result["answer"] for r in ws.nodes.values()
+                       if r.node_type == "synthesize" and r.status.value == "COMPLETE"
+                       and isinstance(r.result, dict) and "answer" in r.result]
+            if answers:
+                with open(ANSWERPATH, "w") as fh:
+                    fh.write(f"# {goal}\n\n{answers[-1]}\n")
+                print("\nSYNTHESIZED ANSWER (saved to research_answer.md):\n", flush=True)
+                print(answers[-1], flush=True)
+        current["task"] = asyncio.create_task(_run())
 
     port = int(os.environ.get("DASH_PORT", "8000"))
-    config = uvicorn.Config(make_app(hub), host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
+    server = uvicorn.Server(uvicorn.Config(make_app(hub, on_invoke),
+                                           host="127.0.0.1", port=port, log_level="warning"))
     server_task = asyncio.create_task(server.serve())
     await asyncio.sleep(1.0)
-    print(f"\n  RESEARCH: {question}")
-    print(f"  Dashboard live at http://127.0.0.1:{port}  — open it to watch the plan build.")
-    if inject:
-        print("  (--inject-failure: one source will fail; watch the runtime re-plan around it.)")
-    print("  Planning + researching (real web + LLM, ~1-2 min)...\n")
-    await loop.run_until_idle()
-
-    answers = [r.result["answer"] for r in ws.nodes.values()
-               if r.node_type == "synthesize" and r.status.value == "COMPLETE"
-               and isinstance(r.result, dict) and "answer" in r.result]
-    print("\n" + "=" * 70)
-    if answers:
-        answer_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   "research_answer.md")
-        with open(answer_path, "w") as fh:
-            fh.write(f"# {question}\n\n{answers[-1]}\n")
-        print("SYNTHESIZED ANSWER (also saved to research_answer.md):\n")
-        print(answers[-1])
-    else:
-        print("No synthesized answer (run did not reach a completed synthesize node).")
-    print("=" * 70)
-    print("\n  Dashboard still serving the final state — Ctrl-C to exit.")
+    print(f"\n  Dashboard live at http://127.0.0.1:{port}  — enter a goal and press Run.\n")
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if args:                                         # optional: auto-invoke a CLI goal
+        await on_invoke(args[0])
     await server_task
 
 

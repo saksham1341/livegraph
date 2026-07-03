@@ -52,3 +52,12 @@ class DashboardHub:
     def unsubscribe(self, q: asyncio.Queue) -> None:
         if q in self._subs:
             self._subs.remove(q)
+
+    def reset(self) -> None:
+        """Clear the replay buffer and tell live subscribers to reset the view -- so a
+        new goal invocation starts from a blank graph."""
+        self._buffer.clear()
+        evt = {"kind": "Reset"}
+        self._buffer.append(evt)
+        for q in self._subs:
+            q.put_nowait(evt)
