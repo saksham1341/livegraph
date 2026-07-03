@@ -17,7 +17,7 @@ import workspace_runtime.planner_node  # registers "Planner"
 from workspace_runtime.dashboard.hub import DashboardHub
 from workspace_runtime.dashboard.server import make_app
 from research.tools import register_research_tools
-from research import backends, prompt
+from research import backends
 import time
 from workspace_runtime.events import (
     NeedPlanner, AddNode, NodeComplete, NodeFailed, NodeCancelled, GraphComplete,
@@ -98,9 +98,9 @@ async def main():
                              "research.log"), "w")
     loop.subscribe(_make_logger(ws, logf))
     loop.goal = question
-    streaming = "--stream" in sys.argv
-    planning.set_planner(prompt.streaming_research_planner if streaming
-                         else prompt.research_planner)
+    # NOTE: the developer does NOT choose or configure a planner. The framework's
+    # generic streaming planner runs by default -- it reads the registered tool
+    # catalog + the goal and composes the graph itself.
 
     port = int(os.environ.get("DASH_PORT", "8000"))
     config = uvicorn.Config(make_app(hub), host="127.0.0.1", port=port, log_level="warning")

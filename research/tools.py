@@ -3,7 +3,7 @@
 Each node reads its upstream data from ctx.dep_results and calls an injectable
 backend. register_research_tools() wires them into the runtime's NODE_IMPLS."""
 from __future__ import annotations
-from workspace_runtime.nodes import register_node
+from workspace_runtime.nodes import register_tool
 from research import backends
 
 EXTRACT_SYS = (
@@ -71,7 +71,28 @@ async def synthesize_node(ctx):
 
 
 def register_research_tools() -> None:
-    register_node("web_search", web_search_node)
-    register_node("fetch", fetch_node)
-    register_node("extract", extract_node)
-    register_node("synthesize", synthesize_node)
+    """The developer's tool catalog. Each description declares the tool's INTERFACE
+    (what it consumes as deps, what it produces) -- the planner composes the graph from
+    these; the framework prompt says nothing about research."""
+    register_tool(
+        "web_search", web_search_node,
+        description="Searches the web and returns ranked results. Roots a new research "
+                    "line (no deps). Produces {query, results:[{title,link,snippet}]}.",
+        inputs={"query": "a focused web search query"})
+    register_tool(
+        "fetch", fetch_node,
+        description="Fetches and cleans the readable text of a source page. Depends on "
+                    "a web_search and uses that search's top result link. Produces "
+                    "{url, text}.",
+        inputs={})
+    register_tool(
+        "extract", extract_node,
+        description="Reads a fetched page and distills the facts relevant to a specific "
+                    "sub-question. Depends on a fetch. Produces {source, facts}.",
+        inputs={"question": "the specific sub-question to answer from the page"})
+    register_tool(
+        "synthesize", synthesize_node,
+        description="Writes the final answer to the GOAL by combining source extracts. "
+                    "Depends on ALL the extract nodes whose findings inform the answer. "
+                    "Produces {answer}.",
+        inputs={"goal": "the overall goal/question being answered"})

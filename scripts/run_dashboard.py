@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import uvicorn
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.loop import EventLoop
-from workspace_runtime.nodes import register_node
+from workspace_runtime.nodes import register_node, register_tool
 from workspace_runtime import planning
 from workspace_runtime.planning import PlanBatch, WorkItem
 import workspace_runtime.planner_node
@@ -33,8 +33,13 @@ async def _slow_fail(ctx):
     raise RuntimeError("source timed out")
 
 def install_tools():
-    for t in ("web_search", "fetch", "extract", "synthesize", "Tool"):
-        register_node(t, _slow_echo)
+    # demo echo-tools; registered with descriptions so the real LLM planner has a catalog
+    register_tool("web_search", _slow_echo,
+                  description="Searches the web (echo stub). Roots a line. Produces {label}.",
+                  inputs={"query": "search query"})
+    for t in ("fetch", "extract", "synthesize"):
+        register_tool(t, _slow_echo, description=f"{t} step (echo stub).", inputs={})
+    register_node("Tool", _slow_echo)
     register_node("FailTool", _slow_fail)
 
 def label_of(res):
@@ -70,21 +75,13 @@ async def main():
     ws = Workspace(); loop = EventLoop(ws); loop.max_events = 3000
     loop.subscribe(hub.publish)
     install_tools()
-    research_goal = (
-        "Research goal: compare three sorting algorithms (quicksort, mergesort, heapsort) "
-        "on time complexity and one real-world use of each. "
-        "Available node_types: web_search, fetch, extract, synthesize. "
-        "Plan two or three INDEPENDENT research chains (each a root graph, parent=null): "
-        "web_search -> fetch -> extract. Then one final synthesize node that deps on every "
-        "extract. Keep it to a single bounded batch; no ExpansionSpecs needed."
-    )
-    if "--bedrock" in sys.argv:
+    research_goal = ("Compare three sorting algorithms -- quicksort, mergesort, and "
+                     "heapsort -- on time complexity and one real-world use of each.")
+    if real or "--bedrock" in sys.argv:
         _load_dotenv()
         loop.goal = research_goal
-        planning.set_planner(planning.bedrock_planner)
-    elif real:
-        loop.goal = research_goal
-        planning.set_planner(planning.anthropic_planner)
+        # No planner is set here: the framework's generic streaming planner runs by
+        # default and composes the graph from the registered tool catalog + the goal.
     else:
         loop.goal = "Two parallel research lines with one failing source."
         planning.set_planner(demo_planner_factory())

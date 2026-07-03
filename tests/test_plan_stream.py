@@ -1,6 +1,6 @@
 """The incremental PlanBatch-JSON parser must surface each node object the moment it
 closes, before later ones arrive."""
-from research.prompt import _PlanJsonStream
+from workspace_runtime.planning import _PlanJsonStream
 
 FULL = ('{"nodes":['
         '{"id":"a","node_type":"web_search","inputs":{},'

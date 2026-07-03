@@ -18,6 +18,8 @@ def test_planner_hook_is_injectable():
     set_planner(stub)
     assert get_planner() is stub
 
-def test_default_planner_is_the_anthropic_one():
-    set_planner(planning.anthropic_planner)   # reset to default; do NOT call it
-    assert get_planner() is planning.anthropic_planner
+def test_default_planner_is_the_framework_streaming_planner():
+    # with no override installed, the framework's generic streaming planner is used
+    import workspace_runtime.planning as pl
+    pl._PLANNER = None
+    assert get_planner() is planning.streaming_llm_planner

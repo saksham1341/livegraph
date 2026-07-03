@@ -17,6 +17,30 @@ NODE_IMPLS: dict[str, Callable[[NodeContext], Awaitable]] = {}
 def register_node(node_type: str, fn) -> None:
     NODE_IMPLS[node_type] = fn
 
+
+# --- developer-facing tool registration (the public API) ------------------- #
+TOOL_SPECS: dict[str, dict] = {}
+
+
+def register_tool(node_type: str, fn, *, description: str, inputs: dict | None = None) -> None:
+    """Declare a developer TOOL node type. `description` tells the planner what the tool
+    does, which deps it consumes, and what it produces; `inputs` maps each scalar input
+    key -> a short description. The tool becomes part of the planner's CATALOG.
+    (Framework-internal node types use register_node and are NOT catalogued.)"""
+    NODE_IMPLS[node_type] = fn
+    TOOL_SPECS[node_type] = {"description": description, "inputs": dict(inputs or {})}
+
+
+def tool_catalog() -> str:
+    """Render the registered developer tools for the planner prompt."""
+    if not TOOL_SPECS:
+        return "(no tools registered)"
+    out = []
+    for name, spec in TOOL_SPECS.items():
+        inp = ", ".join(f"{k} ({v})" for k, v in spec["inputs"].items()) or "none"
+        out.append(f"- {name}: {spec['description']}  [inputs_kv keys: {inp}]")
+    return "\n".join(out)
+
 async def run_node(impl, ctx: NodeContext):
     try:
         result = await impl(ctx)
