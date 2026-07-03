@@ -19,6 +19,7 @@ class EventLoop:
         self.pending_demands: list = []
         self.pending_repairs: list = []
         self.bootstrap_script = None
+        self.goal = ""
         self.max_events = 10_000
         self._applied = 0
 
@@ -133,12 +134,21 @@ class EventLoop:
         pid = self.alloc_node()
         gid = self.alloc_graph()
         self.submit(GraphCreated(gid, pid))
-        script = []
-        if event.reason == "BOOTSTRAP" and self.bootstrap_script:
+        # Back-compat: Plan-1 tests set `bootstrap_script` and expect the old
+        # ScriptedPlanner path. Honor it when present; otherwise dispatch the real
+        # Planner node (bootstrap, repair, and expansion).
+        if event.reason == "BOOTSTRAP" and self.bootstrap_script is not None:
             script = self.bootstrap_script(pid, gid)
-        inputs = {"script": script, "reason": event.reason,
-                  "scope": event.scope_hint}
-        self.submit(AddNode(pid, None, "ScriptedPlanner", inputs, [], gid, pid))
+            inputs = {"script": script, "reason": event.reason, "scope": event.scope_hint}
+            self.submit(AddNode(pid, None, "ScriptedPlanner", inputs, [], gid, pid))
+            return
+        inputs = {"goal": self.goal, "reason": event.reason,
+                  "scope": event.scope_hint, "view": self._planner_view(event)}
+        self.submit(AddNode(pid, None, "Planner", inputs, [], gid, pid))
+
+    def _planner_view(self, event) -> dict:
+        # Minimal view for bootstrap/expansion; repair enriches this in Task 4.
+        return {"reason": event.reason, "scope": event.scope_hint}
 
     def _drain_pending(self) -> None:
         still = []
