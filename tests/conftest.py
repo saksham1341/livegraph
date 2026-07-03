@@ -13,4 +13,5 @@ def _default_stub_planner():
 @pytest.fixture(autouse=True)
 def _report_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("RESEARCH_REPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("PAPER_OUT_DIR", str(tmp_path))
     yield
