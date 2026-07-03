@@ -7,3 +7,5 @@ __pycache__/
 .env.*
 research.log
 research_answer.md
+research_report.md
+research_report.html

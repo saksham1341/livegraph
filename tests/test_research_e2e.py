@@ -50,4 +50,5 @@ async def test_two_chains_synthesize_end_to_end():
     synth = [n for n in ws.nodes.values() if n.node_type == "synthesize"]
     assert len(extracts) == 2 and all(n.status == Status.COMPLETE for n in extracts)
     assert len(synth) == 1 and synth[0].status == Status.COMPLETE
-    assert synth[0].result == {"answer": "FINAL ANSWER"}
+    assert synth[0].result["answer"] == "FINAL ANSWER"
+    assert "report" in synth[0].result

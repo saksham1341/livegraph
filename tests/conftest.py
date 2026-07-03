@@ -8,3 +8,9 @@ def _default_stub_planner():
         return PlanBatch(nodes=[])
     planning.set_planner(_empty)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _report_tmp(tmp_path, monkeypatch):
+    monkeypatch.setenv("RESEARCH_REPORT_DIR", str(tmp_path))
+    yield

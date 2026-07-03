@@ -38,28 +38,6 @@
  #panel-body{padding:12px;overflow:auto}
  #panel-body h4{margin:8px 0 4px;color:#7aa2ff;font-size:10px;text-transform:uppercase;letter-spacing:.06em}
  #panel-body pre{margin:0;white-space:pre-wrap;word-break:break-word;background:#0f1117;border:1px solid #2a2f3a;border-radius:6px;padding:8px;font:11px ui-monospace,SFMono-Regular,monospace;color:#c3c9d6;max-height:42vh;overflow:auto}
- #report-btn{background:#1f6f43;border:0;color:#dff5e8;border-radius:6px;padding:6px 12px;font-weight:600;cursor:pointer;display:none}
- #report-btn.ready{display:inline-block}
- #report-btn:hover{background:#248a52}
- #report{position:fixed;inset:0;z-index:40;background:rgba(8,10,15,.72);display:none;overflow:auto}
- #report.open{display:block}
- #report-card{max-width:760px;margin:34px auto;background:#12151d;border:1px solid #2a2f3a;border-radius:12px;padding:0 0 40px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
- #report-bar{position:sticky;top:0;display:flex;justify-content:flex-end;padding:10px 14px;background:#12151d;border-bottom:1px solid #222833;border-radius:12px 12px 0 0}
- #report-bar button{background:none;border:0;color:#8b93a7;font-size:18px;cursor:pointer}
- #report-bar button:hover{color:#e6e6e6}
- #report-doc{padding:8px 46px 0;line-height:1.62;color:#d6dae3;font-size:15px}
- #report-doc h1{font-size:25px;margin:16px 0 8px;color:#fff;line-height:1.25}
- #report-doc h2{font-size:19px;margin:24px 0 8px;color:#eef1f6;border-bottom:1px solid #232833;padding-bottom:5px}
- #report-doc h3{font-size:15px;margin:18px 0 6px;color:#c9d3e6}
- #report-doc p{margin:9px 0}
- #report-doc ul,#report-doc ol{margin:8px 0 8px 2px;padding-left:22px}
- #report-doc li{margin:4px 0}
- #report-doc a{color:#7aa2ff;text-decoration:none}
- #report-doc a:hover{text-decoration:underline}
- #report-doc code{background:#0f1117;border:1px solid #2a2f3a;border-radius:4px;padding:1px 5px;font:12px ui-monospace,monospace}
- #report-doc blockquote{margin:8px 0;padding:2px 14px;border-left:3px solid #39415a;color:#aab}
- #report-doc hr{border:0;border-top:1px solid #232833;margin:18px 0}
- #report-doc .fn{font-size:12px;color:#9aa3b4;margin:3px 0}
 </style>
 <header>
  <b>Workspace Runtime</b>
@@ -71,14 +49,12 @@
  <span class="stat s-ok">done <span id="c-ok">0</span></span>
  <span class="stat s-fail">failed <span id="c-fail">0</span></span>
  <span class="stat">cancelled <span id="c-can">0</span></span>
- <button id="report-btn" title="View the final report">📄 Report</button>
 </header>
 <div id="wrap"><div id="empty">Enter a goal above and press Run to invoke the system.</div></div>
 <div id="panel" hidden>
  <div id="panel-head"><span id="panel-title"></span><button id="panel-close" title="Close (Esc)">✕</button></div>
  <div id="panel-body"></div>
 </div>
-<div id="report"><div id="report-card"><div id="report-bar"><button id="report-close" title="Close (Esc)">✕</button></div><div id="report-doc"></div></div></div>
 <script>
 const nodes = {};
 const order = [];
@@ -102,8 +78,7 @@ goalIn.addEventListener('keydown', e=>{ if(e.key==='Enter') invoke(); });
 function resetView(){
   for(const k in nodes) delete nodes[k];
   order.length = 0;
-  closePanel(); closeReport();
-  document.getElementById('report-btn').classList.remove('ready');
+  closePanel();
   wrap.innerHTML = '<div id="empty">running…</div>';
 }
 
@@ -116,7 +91,7 @@ function fold(ev){
     nodes[ev.node_id]={type:ev.node_type,label:ev.label,status:'PENDING',
                        deps:ev.deps||[],parent:ev.parent,inputs:ev.inputs,result:undefined,error:undefined};
   }
-  else if(ev.kind==='NodeComplete'){ setStatus(ev.node_id, ev.status); if(nodes[ev.node_id]){ nodes[ev.node_id].result = ev.result; if(nodes[ev.node_id].type==='synthesize' && ev.result && ev.result.answer) document.getElementById('report-btn').classList.add('ready'); } }
+  else if(ev.kind==='NodeComplete'){ setStatus(ev.node_id, ev.status); if(nodes[ev.node_id]) nodes[ev.node_id].result = ev.result; }
   else if(ev.kind==='NodeFailed'){ setStatus(ev.node_id, ev.status); if(nodes[ev.node_id]) nodes[ev.node_id].error = ev.error; }
   else if(ev.kind==='UpdateNode'||ev.kind==='NodeCancelled'){
     setStatus(ev.node_id, ev.status);
@@ -209,44 +184,8 @@ function renderPanel(){
 function openPanel(id){ openId=id; document.getElementById('panel').hidden=false; renderPanel(); }
 function closePanel(){ openId=null; document.getElementById('panel').hidden=true; }
 document.getElementById('panel-close').onclick = closePanel;
-document.addEventListener('keydown', e=>{ if(e.key==='Escape'){ closePanel(); closeReport(); } });
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closePanel(); });
 wrap.addEventListener('click', e=>{ const g=e.target.closest('g.node'); if(g) openPanel(g.getAttribute('data-id')); });
-function mdEsc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
-function mdInline(s){
-  s = mdEsc(s);
-  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  s = s.replace(/\[(https?:\/\/[^\]\s]+)\]/g, '<a href="$1" target="_blank" rel="noopener">source</a>');
-  s = s.replace(/\[\^([^\]]+)\]/g, '<sup>[$1]</sup>');
-  return s;
-}
-function md(src){
-  const L=(src||'').split('\n'); let out=''; let i=0;
-  const isBlock = x => /^(#{1,6}\s|\s*[-*+]\s|\s*\d+\.\s|\s*>|\s*(---|\*\*\*|___)\s*$)/.test(x);
-  while(i<L.length){
-    let ln=L[i], m;
-    if(/^\s*$/.test(ln)){ i++; continue; }
-    if(m=ln.match(/^(#{1,6})\s+(.*)$/)){ const h=Math.min(m[1].length,3); out+='<h'+h+'>'+mdInline(m[2])+'</h'+h+'>'; i++; continue; }
-    if(/^\s*(---|\*\*\*|___)\s*$/.test(ln)){ out+='<hr>'; i++; continue; }
-    if(m=ln.match(/^\s*\[\^([^\]]+)\]:\s*(.*)$/)){ out+='<p class="fn"><sup>['+m[1]+']</sup> '+mdInline(m[2])+'</p>'; i++; continue; }
-    if(/^\s*>\s?/.test(ln)){ let b=[]; while(i<L.length&&/^\s*>\s?/.test(L[i])){ b.push(L[i].replace(/^\s*>\s?/,'')); i++; } out+='<blockquote>'+mdInline(b.join(' '))+'</blockquote>'; continue; }
-    if(/^\s*[-*+]\s+/.test(ln)){ let it=[]; while(i<L.length&&/^\s*[-*+]\s+/.test(L[i])){ it.push('<li>'+mdInline(L[i].replace(/^\s*[-*+]\s+/,''))+'</li>'); i++; } out+='<ul>'+it.join('')+'</ul>'; continue; }
-    if(/^\s*\d+\.\s+/.test(ln)){ let it=[]; while(i<L.length&&/^\s*\d+\.\s+/.test(L[i])){ it.push('<li>'+mdInline(L[i].replace(/^\s*\d+\.\s+/,''))+'</li>'); i++; } out+='<ol>'+it.join('')+'</ol>'; continue; }
-    let par=[ln]; i++;
-    while(i<L.length && !/^\s*$/.test(L[i]) && !isBlock(L[i])){ par.push(L[i]); i++; }
-    out+='<p>'+mdInline(par.join(' '))+'</p>';
-  }
-  return out;
-}
-function latestReport(){ let a=null; for(const id of order){ const n=nodes[id]; if(n&&n.type==='synthesize'&&n.status==='COMPLETE'&&n.result&&typeof n.result.answer==='string') a=n.result.answer; } return a; }
-function openReport(){ const a=latestReport(); document.getElementById('report-doc').innerHTML = a?md(a):'<p>No report yet — the synthesis has not completed.</p>'; document.getElementById('report').classList.add('open'); }
-function closeReport(){ document.getElementById('report').classList.remove('open'); }
-document.getElementById('report-btn').onclick = openReport;
-document.getElementById('report-close').onclick = closeReport;
-document.getElementById('report').onclick = e=>{ if(e.target.id==='report') closeReport(); };
-
 const es = new EventSource('/events');
 es.onopen = ()=>{ if(demand.textContent==='connecting…') demand.textContent='ready'; };
 es.onmessage = (m)=>{ fold(JSON.parse(m.data)); schedule(); };

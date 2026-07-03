@@ -72,7 +72,8 @@ async def synthesize_node(ctx):
     goal = ctx.inputs.get("goal") or ctx.inputs.get("question") or "the research goal"
     blocks = "\n\n".join(f"SOURCE {e.get('source')}:\n{e.get('facts')}" for e in extracts)
     answer = await backends.llm(SYNTH_SYS, f"GOAL: {goal}\n\nSOURCE EXTRACTS:\n{blocks}")
-    return {"answer": answer}
+    from research.report import save_report
+    return {"answer": answer, **save_report(goal, answer)}
 
 
 def register_research_tools() -> None:

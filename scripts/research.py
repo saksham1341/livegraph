@@ -20,7 +20,6 @@ from research import backends
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOGPATH = os.path.join(ROOT, "research.log")
-ANSWERPATH = os.path.join(ROOT, "research_answer.md")
 
 
 def _make_logger(logf):
@@ -92,14 +91,12 @@ async def main():
         logf = open(LOGPATH, "w")
         async def _run():
             ws = await run_goal(goal, hub, [_make_logger(logf)])   # 2. attach listener
-            answers = [r.result["answer"] for r in ws.nodes.values()
-                       if r.node_type == "synthesize" and r.status.value == "COMPLETE"
-                       and isinstance(r.result, dict) and "answer" in r.result]
-            if answers:
-                with open(ANSWERPATH, "w") as fh:
-                    fh.write(f"# {goal}\n\n{answers[-1]}\n")
-                print("\nSYNTHESIZED ANSWER (saved to research_answer.md):\n", flush=True)
-                print(answers[-1], flush=True)
+            synth = [r.result for r in ws.nodes.values()
+                     if r.node_type == "synthesize" and r.status.value == "COMPLETE"
+                     and isinstance(r.result, dict) and "answer" in r.result]
+            if synth:
+                print(f"\nReport saved to {synth[-1].get('report', '(unknown)')}\n", flush=True)
+                print(synth[-1]["answer"], flush=True)
         current["task"] = asyncio.create_task(_run())
 
     port = int(os.environ.get("DASH_PORT", "8000"))
