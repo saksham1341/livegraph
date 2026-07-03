@@ -71,28 +71,26 @@ async def synthesize_node(ctx):
 
 
 def register_research_tools() -> None:
-    """The developer's tool catalog. Each description declares the tool's INTERFACE
-    (what it consumes as deps, what it produces) -- the planner composes the graph from
-    these; the framework prompt says nothing about research."""
+    """Developer tool catalog. Descriptions declare ONLY each tool's I/O contract -- the
+    data it consumes and produces -- NOT which tool feeds it. The planner must compose
+    the topology itself by matching producers to consumers."""
     register_tool(
         "web_search", web_search_node,
-        description="Searches the web and returns ranked results. Roots a new research "
-                    "line (no deps). Produces {query, results:[{title,link,snippet}]}.",
-        inputs={"query": "a focused web search query"})
+        description="Runs a web query and returns a ranked list of results, each with a "
+                    "title, a link (URL), and a snippet.",
+        inputs={"query": "the web query to run"})
     register_tool(
         "fetch", fetch_node,
-        description="Fetches and cleans the readable text of a source page. Depends on "
-                    "a web_search and uses that search's top result link. Produces "
-                    "{url, text}.",
+        description="Retrieves a web page and returns its cleaned readable {url, text}. "
+                    "Takes the URL from an upstream dependency that provides links.",
         inputs={})
     register_tool(
         "extract", extract_node,
-        description="Reads a fetched page and distills the facts relevant to a specific "
-                    "sub-question. Depends on a fetch. Produces {source, facts}.",
-        inputs={"question": "the specific sub-question to answer from the page"})
+        description="Reads an upstream page's text and returns the {source, facts} "
+                    "relevant to a given question.",
+        inputs={"question": "the specific question to answer from the page"})
     register_tool(
         "synthesize", synthesize_node,
-        description="Writes the final answer to the GOAL by combining source extracts. "
-                    "Depends on ALL the extract nodes whose findings inform the answer. "
-                    "Produces {answer}.",
+        description="Combines the findings from its upstream dependencies into a final "
+                    "{answer} to the goal.",
         inputs={"goal": "the overall goal/question being answered"})
