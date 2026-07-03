@@ -8,7 +8,7 @@ async def test_events_applied_in_order_and_notified():
     seen = []
     loop.subscribe(lambda e: seen.append(type(e).__name__))
     loop.submit(GraphCreated("g1", "p1"))
-    loop.submit(AddNode("n1", None, "Tool", {}, [], "g1", "p1"))
+    loop.submit(AddNode("n1", None, "Tool", {}, ["missing"], "g1", "p1"))
     await loop.run_until_idle()
     assert seen == ["GraphCreated", "AddNode"]
     assert [type(e).__name__ for e in ws.log] == ["GraphCreated", "AddNode"]
