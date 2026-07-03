@@ -181,7 +181,7 @@ function render(){
   wrap.innerHTML='<svg width="'+W+'" height="'+H+'">'+edges+boxes+'</svg>';
   renderPanel();
 }
-function esc(s){ return (s==null?'':s.toString()).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function esc(s){ return (s==null?'':s.toString()).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 let dirty=false;
 function schedule(){ if(dirty) return; dirty=true; requestAnimationFrame(()=>{dirty=false; render();}); }
@@ -211,7 +211,7 @@ function closePanel(){ openId=null; document.getElementById('panel').hidden=true
 document.getElementById('panel-close').onclick = closePanel;
 document.addEventListener('keydown', e=>{ if(e.key==='Escape'){ closePanel(); closeReport(); } });
 wrap.addEventListener('click', e=>{ const g=e.target.closest('g.node'); if(g) openPanel(g.getAttribute('data-id')); });
-function mdEsc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function mdEsc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 function mdInline(s){
   s = mdEsc(s);
   s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
