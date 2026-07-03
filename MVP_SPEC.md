@@ -8,7 +8,7 @@ A runtime for AI-agent execution that replaces "build a static graph, then run i
 
 **The one claim the MVP exists to prove:** a node can begin executing *before the planner has finished planning*, and re-planning patches the live graph in place. If that works, the architecture is validated.
 
-**The mechanism in one paragraph.** A single serialized event loop is the *serializer*: it pulls events off an inbox in total order, folds each into the workspace (a pure projection of an append-only event log), notifies subscribers, then *reacts* (dispatches ready nodes, dispatches planners on demand, runs repair). Two disjoint event vocabularies: **intent** (only planners emit — `ADD_NODE`, edges) and **facts** (only the runtime emits — completions, failures, cancellations, graph lifecycle, `NEED_PLANNER`). `apply()` is pure and replayable; `react()` runs only live and produces new events.
+**The mechanism in one paragraph.** A single serialized event loop is the *serializer*: it pulls events off an inbox in total order, folds each into the workspace (a pure projection of an append-only event log), notifies subscribers, then *reacts* (dispatches ready nodes, dispatches planners on demand, runs repair). Two disjoint event vocabularies: **intent** (only planners emit, and *only* `ADD_NODE`) and **facts** (only the runtime emits — completions, failures, cancellations, graph lifecycle, `NEED_PLANNER`). `apply()` is pure and replayable; `react()` runs only live and produces new events.
 
 ---
 
@@ -36,10 +36,10 @@ Three independent relationships, each governing exactly one thing — never conf
 | Relationship | Defined by | Governs |
 |---|---|---|
 | **Membership** | `parent` (set at `ADD_NODE`) | which graph a node belongs to; ownership |
-| **Readiness** | `deps[]` / `ADD_EDGE` | when a node may dispatch |
-| **Repair reachability** | `deps[]` / `ADD_EDGE`, followed *downstream* | what a failure invalidates (the cone) |
+| **Readiness** | `deps[]` | when a node may dispatch |
+| **Repair reachability** | `deps[]`, followed *downstream* | what a failure invalidates (the cone) |
 
-`deps` do double duty (readiness + repair reachability); `parent` is **purely** membership. Consequently a cross-graph dep edge **does not merge graphs** yet **does** define repair scope.
+`deps` do double duty (readiness + repair reachability); `parent` is **purely** membership. All three edge-roles are *derived* from each node's `parent`/`deps` fields — there is no edge event. Consequently a cross-graph dep edge **does not merge graphs** yet **does** define repair scope.
 
 Two ownership/repair axes are likewise kept distinct:
 
@@ -83,14 +83,17 @@ A `CANCELLED` node's result is discarded.
 
 One log, one serializer, two producers that never write the same event types.
 
-**Intent mutations — only Planner nodes** (write-local to owned graphs):
+**Intent — only Planner nodes emit, and *only* `ADD_NODE`** (write-local to owned graphs):
 ```
 ADD_NODE     {node_id, parent?, node_type, inputs, deps[], graph_id, emitter}
-UPDATE_NODE  {node_id, fields, emitter}
-DELETE_NODE  {node_id, emitter}
-ADD_EDGE     {from, to, emitter}
-DELETE_EDGE  {from, to, emitter}
 ```
+The planner's entire language is a single event. Removal and mutation are never the
+planner's job — cancellation is a runtime *fact* (cone-cancellation on failure) and
+repair/expansion are purely additive (fresh nodes reusing survivors), so a planner
+only ever *adds*. Edges are *derived* from `parent`/`deps`; there is no edge event.
+The runtime enforces this: any emitter-tagged event that isn't `ADD_NODE` is rejected.
+(`UPDATE_NODE` exists but is a runtime *status transition* — listed under facts — not
+planner intent.)
 
 **Fact events — only the scheduler / executor / runtime:**
 ```
@@ -250,7 +253,7 @@ Chosen because it uses **only read-only/idempotent tools** (A1, no `backward()`)
 
 ## 11. Acceptance tests (the MVP is met iff all pass)
 
-1. **Streaming plan** — a planner streams `ADD_NODE`/`ADD_EDGE`; events apply incrementally.
+1. **Streaming plan** — a planner streams `ADD_NODE`s; each is emitted the moment its refs resolve (buffered otherwise), so execution overlaps planning.
 2. **Overlap (core)** — a tool node begins `forward()` *before* its planner's `forward()` returns.
 3. **Reactive dispatch** — a node dispatches as a direct reaction to its last dep's `NODE_COMPLETE`, with no full-workspace scan.
 4. **Derived graphs** — parentless `ADD_NODE` → one `GRAPH_CREATED`; a child inherits its graph; a cross-graph dep edge does not merge graphs.
