@@ -46,6 +46,10 @@ class EventLoop:
             case NodeComplete():
                 for consumer in self.ws.rev_deps.get(event.node_id, set()):
                     self._maybe_dispatch(consumer)
+                rec = self.ws.nodes.get(event.node_id)
+                if rec and rec.node_type == "ExpansionPoint":
+                    self.submit(NeedPlanner("EXPANSION",
+                                {"graph": None, "watched": list(rec.deps)}))
                 self._drain_pending()
             case NodeFailed():
                 self._drain_pending()
