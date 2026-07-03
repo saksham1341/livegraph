@@ -47,6 +47,8 @@ class EventLoop:
                 for consumer in self.ws.rev_deps.get(event.node_id, set()):
                     self._maybe_dispatch(consumer)
                 self._drain_pending()
+            case NodeFailed():
+                self._drain_pending()
             case NeedPlanner():
                 self._handle_need_planner(event)
 
