@@ -282,5 +282,8 @@ class EventLoop:
             if self._applied > self.max_events:
                 raise RuntimeError("event budget exceeded")
             for fn in self.subscribers:
-                fn(event)
+                try:
+                    fn(event)
+                except Exception:
+                    pass  # observers (dashboard/narrator) must never crash the runtime
             self.react(event)
