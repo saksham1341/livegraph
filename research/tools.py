@@ -76,6 +76,46 @@ async def synthesize_node(ctx):
     return {"answer": answer, **save_report(goal, answer)}
 
 
+CRITIQUE_SYS = (
+    "You are a rigorous research editor. Given a GOAL, a DRAFT report, and the SOURCE "
+    "findings it was built from, judge whether the draft is well-supported and covers "
+    "the goal. Reply with ONLY a JSON object: {\"verdict\":\"pass\"} if it is solid "
+    "and well-grounded, or {\"verdict\":\"revise\",\"gaps\":[\"a specific "
+    "sub-question or unsupported claim that more web research would fix\", ...]} if it "
+    "needs more work. Be judicious - a solid, well-cited report should pass. Flag only "
+    "gaps that additional web research could actually fix."
+)
+
+
+async def critique_node(ctx):
+    draft, sources = None, []
+    for r in (ctx.dep_results or {}).values():
+        if isinstance(r, dict):
+            if "answer" in r:
+                draft = r["answer"]
+            elif "facts" in r:
+                sources.append(r.get("facts"))
+    if not draft:
+        raise ValueError("critique: no draft to review (needs a synthesize dep)")
+    goal = ctx.inputs.get("goal") or "the research goal"
+    src = "\n\n".join(f"- {f}" for f in sources) or "(no source findings provided)"
+    raw = await backends.llm(CRITIQUE_SYS,
+                             f"GOAL: {goal}\n\nDRAFT:\n{draft}\n\nSOURCES:\n{src}")
+    import json
+    import re as _re
+    verdict = {}
+    m = _re.search(r"\{.*\}", raw, _re.S)
+    if m:
+        try:
+            verdict = json.loads(m.group(0))
+        except Exception:
+            verdict = {}
+    gaps = verdict.get("gaps") or []
+    if verdict.get("verdict") == "revise" and gaps:
+        raise RuntimeError("draft needs revision; research these gaps: " + " | ".join(gaps))
+    return {"verdict": "pass", "reviewed": True}
+
+
 def register_research_tools() -> None:
     """Developer tool catalog. Descriptions declare ONLY each tool's I/O contract -- the
     data it consumes and produces -- NOT which tool feeds it. The planner must compose
@@ -96,6 +136,15 @@ def register_research_tools() -> None:
         description="Reads an upstream page's text and returns the {source, facts} "
                     "relevant to a given question.",
         inputs={"question": "the specific question to answer from the page"})
+    register_tool(
+        "critique", critique_node,
+        description="Reviews a draft report against its source findings for unsupported "
+                    "claims or missing coverage of the goal, as a final quality gate. "
+                    "Depends on the synthesize draft AND the extract findings. If the "
+                    "draft is solid it passes; if it needs more research it FAILS with "
+                    "the specific gaps (which triggers targeted re-research). Produces "
+                    "{verdict}.",
+        inputs={"goal": "the overall goal being answered"})
     register_tool(
         "synthesize", synthesize_node,
         description="Combines the findings from its upstream dependencies into a final "
