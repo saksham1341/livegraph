@@ -112,7 +112,10 @@ async def critique_node(ctx):
             verdict = {}
     gaps = verdict.get("gaps") or []
     if verdict.get("verdict") == "revise" and gaps:
-        raise RuntimeError("draft needs revision; research these gaps: " + " | ".join(gaps))
+        raise RuntimeError(
+            "draft needs revision: research these gaps and produce ONE final improved "
+            "synthesize reusing the surviving extracts (no further review needed). Gaps: "
+            + " | ".join(gaps))
     return {"verdict": "pass", "reviewed": True}
 
 

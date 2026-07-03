@@ -23,6 +23,8 @@ class EventLoop:
         self.bootstrap_script = None
         self.goal = ""
         self.max_events = 10_000
+        self.max_planner_rounds = 16
+        self._planner_rounds = 0
         self._applied = 0
         self._graph_completed = set()
 
@@ -138,6 +140,9 @@ class EventLoop:
         self.dispatch_planner(event)
 
     def dispatch_planner(self, event) -> None:
+        self._planner_rounds += 1
+        if self._planner_rounds > self.max_planner_rounds:
+            return  # runaway backstop: stop authoring new work; graph finishes as-is
         pid = self.alloc_node()
         gid = self.alloc_graph()
         self.submit(GraphCreated(gid, pid))
