@@ -91,8 +91,8 @@ async def section_critique_node(ctx):
     if v.get("verdict") == "revise" and issues:
         raise RuntimeError(
             f"section '{sec.get('section')}' needs revision: rewrite ONLY this section "
-            "addressing these, then re-review it (no other changes). Issues: "
-            + " | ".join(issues))
+            "addressing these issues and leave every other section unchanged (no further "
+            "review needed). Issues: " + " | ".join(issues))
     return {"section": sec.get("section"), "text": sec.get("text"), "verdict": "pass"}
 
 
