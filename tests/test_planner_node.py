@@ -2,7 +2,7 @@ from workspace_runtime.events import Status
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.loop import EventLoop
 from workspace_runtime import planning
-from workspace_runtime.planning import PlanBatch, WorkItem, ExpansionSpec
+from workspace_runtime.planning import PlanBatch, WorkItem
 import workspace_runtime.planner_node  # registers "Planner"
 
 def fresh(goal="find things"):
@@ -41,10 +41,10 @@ async def test_planner_places_expansion_point():
         calls["n"] += 1
         if calls["n"] > 1:
             return PlanBatch(nodes=[])
-        return PlanBatch(
-            nodes=[WorkItem(id="leaf", node_type="Tool", inputs={"v": 1})],
-            expansions=[ExpansionSpec(watches=["leaf"])],
-        )
+        return PlanBatch(nodes=[
+            WorkItem(id="leaf", node_type="Tool", inputs={"v": 1}),
+            WorkItem(id="exp", node_type="ExpansionPoint", inputs={}, deps=["leaf"]),
+        ])
     planning.set_planner(stub)
     ws, loop = fresh()
     loop.subscribe(lambda e: demands.append(e.reason)

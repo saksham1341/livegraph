@@ -69,13 +69,6 @@ class EventLoop:
             return self.ws.graph_of(node_id)
         return self._pending_graph[node_id]
 
-    def _planner_add_expansion_point(self, pid, deps) -> str:
-        nid = self.alloc_node()
-        gid = self.alloc_graph()
-        self.submit(GraphCreated(gid, pid))
-        self.submit(AddNode(nid, None, "ExpansionPoint", {}, list(deps), gid, pid))
-        return nid
-
     def react(self, event) -> None:
         match event:
             case AddNode():
@@ -238,7 +231,6 @@ class EventLoop:
                        for d in rec.deps if d in self.ws.nodes}
         emit = None
         add_node = None
-        add_ep = None
         node_exists = None
         if rec.node_type_is_planner():
             pid = rec.node_id
@@ -246,13 +238,10 @@ class EventLoop:
                 self.submit(self._tag_emitter(item, _pid))
             def add_node(node_type, inputs, deps=None, parent=None, _pid=pid):
                 return self._planner_add_node(_pid, node_type, inputs, deps, parent)
-            def add_ep(deps, _pid=pid):
-                return self._planner_add_expansion_point(_pid, deps)
             def node_exists(nid, _ws=self.ws):
                 return nid in _ws.nodes
         return NodeContext(rec.node_id, rec.inputs, dep_results, emit,
-                           add_node=add_node, add_expansion_point=add_ep,
-                           node_exists=node_exists)
+                           add_node=add_node, node_exists=node_exists)
 
     def _tag_emitter(self, item, pid):
         from dataclasses import replace

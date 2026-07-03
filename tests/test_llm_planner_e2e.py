@@ -2,7 +2,7 @@ from workspace_runtime.events import Status, NeedPlanner
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.loop import EventLoop
 from workspace_runtime import planning
-from workspace_runtime.planning import PlanBatch, WorkItem, ExpansionSpec
+from workspace_runtime.planning import PlanBatch, WorkItem
 import workspace_runtime.planner_node
 
 async def test_bootstrap_then_expansion_runs_end_to_end():
@@ -10,10 +10,10 @@ async def test_bootstrap_then_expansion_runs_end_to_end():
     async def layered(goal, view):
         calls["n"] += 1
         if calls["n"] == 1:            # bootstrap layer
-            return PlanBatch(
-                nodes=[WorkItem(id="s", node_type="Tool", inputs={"v": 1})],
-                expansions=[ExpansionSpec(watches=["s"])],
-            )
+            return PlanBatch(nodes=[
+                WorkItem(id="s", node_type="Tool", inputs={"v": 1}),
+                WorkItem(id="exp", node_type="ExpansionPoint", inputs={}, deps=["s"]),
+            ])
         # expansion layer: a follow-up node
         return PlanBatch(nodes=[WorkItem(id="syn", node_type="Tool", inputs={"v": 2})])
     planning.set_planner(layered)

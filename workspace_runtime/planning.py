@@ -25,13 +25,8 @@ class WorkItem(BaseModel):
         return {**self.inputs, **{kv.key: kv.value for kv in self.inputs_kv}}
 
 
-class ExpansionSpec(BaseModel):
-    watches: list[str]
-
-
 class PlanBatch(BaseModel):
     nodes: list[WorkItem]
-    expansions: list[ExpansionSpec] = []
 
 
 # --------------------------------------------------------------------------- #
@@ -41,26 +36,28 @@ class PlanBatch(BaseModel):
 # reason-specific CONTEXT (repair error+survivors / expansion watched results).
 # --------------------------------------------------------------------------- #
 _BASE = """You are the planner for a streaming graph-execution runtime. You compose a
-GRAPH of work to achieve a GOAL using ONLY the node types in the CATALOG. You never do
-the work yourself — you emit nodes and the runtime runs them.
+GRAPH of work to achieve a GOAL using the node types in the CATALOG (plus the one
+built-in structural type, ExpansionPoint, described below). You never do the work
+yourself — you emit nodes and the runtime runs them.
 
 How to emit:
-- Each node has: a batch-local `id`; a `node_type` from the CATALOG; `inputs_kv`
-  (a list of {"key","value"} scalar inputs that node type requires); `deps` (ids whose
-  output this node consumes); optional `parent` (a local id — omit/null to root a NEW
-  independent graph that runs in parallel).
+- Each node has: a batch-local `id`; a `node_type` (from the CATALOG, or the built-in
+  "ExpansionPoint"); `inputs_kv` (a list of {"key","value"} scalar inputs that node type
+  requires); `deps` (ids whose output this node consumes); optional `parent` (a local id
+  — omit/null to root a NEW independent graph that runs in parallel).
 - A node dispatches once all its `deps` are COMPLETE, and reads their outputs at run
   time. To make tools cooperate, make one a `dep` of the next — the CATALOG says what
   each node consumes and produces. Never invent node types or input keys not in the
   CATALOG.
-- Emit a BOUNDED batch — do not enumerate an entire deep plan up front. Express depth
-  with `expansions` that `watch` the leaf ids whose results should drive the next
-  layer; a follow-up planner runs (given those results) when they complete.
-- CRUCIAL — use expansion for DISCOVERY: if the sub-tasks can only be known AFTER seeing
-  initial results (e.g. "find the top N X, then for EACH one you discover research Y"),
-  do NOT guess them. Emit a small discovery layer (e.g. a search+extract that finds the
-  items) plus an `expansions` entry that watches its leaf, so the follow-up planner
-  plans the next layer from the ACTUAL findings rather than from a guess.
+- Emit a BOUNDED batch — do not enumerate an entire deep plan up front. To go deeper,
+  add an "ExpansionPoint" node (no inputs) whose `deps` are the leaf ids whose results
+  should drive the next layer. When those deps complete, a follow-up planner runs — given
+  their results — to plan the next layer.
+- CRUCIAL — use ExpansionPoint for DISCOVERY: if the sub-tasks can only be known AFTER
+  seeing initial results (e.g. "find the top N X, then for EACH one you discover
+  research Y"), do NOT guess them. Emit a small discovery layer (e.g. a search+extract
+  that finds the items) and an "ExpansionPoint" node depending on its leaf, so the
+  follow-up planner plans the next layer from the ACTUAL findings rather than a guess.
 - Put INDEPENDENT lines in separate root graphs (parent=null) so they run in parallel
   and a failure only re-plans its own line.
 - List nodes in dependency order: a node's `deps`/`parent` must appear earlier in the
@@ -97,7 +94,7 @@ def _user_prompt(goal: str, view: dict) -> str:
     else:
         ctx = "(fresh start — no prior work)"
     return (f"GOAL:\n{goal}\n\n"
-            f"CATALOG (the only node types you may create):\n{tool_catalog()}\n\n"
+            f"CATALOG (the tool node types you may create):\n{tool_catalog()}\n\n"
             f"CONTEXT:\n{ctx}\n\n"
             f"Emit the next bounded PlanBatch.")
 
@@ -152,76 +149,67 @@ async def streaming_llm_planner(goal: str, view: dict):
     ) as stream:
         async for ev in stream:
             if ev.type == "text":
-                for kind, obj in parser.feed(ev.text):
-                    yield (ExpansionSpec(**obj) if kind == "expansions"
-                           else WorkItem(**obj))
+                for obj in parser.feed(ev.text):
+                    yield WorkItem(**obj)
 
 
 class _PlanJsonStream:
-    """Incrementally extracts complete objects from a streaming PlanBatch JSON. Scans
-    the `nodes` array first, then the `expansions` array, yielding (kind, obj) as each
-    object closes -- so both nodes AND expansions stream out live."""
+    """Incrementally extracts complete objects from the `nodes` array of a streaming
+    PlanBatch JSON (arriving as text deltas), so each node is yielded the moment it
+    closes -- long before the full plan finishes generating."""
 
     def __init__(self):
         self.buf = ""
+        self.array_start = None
         self.scan = 0
         self.depth = 0
         self.in_str = False
         self.esc = False
         self.elem_start = None
-        self.phase = "nodes"          # "nodes" -> "expansions" -> "done"
-        self.array_open = False
+        self.done = False
 
     def feed(self, chunk: str) -> list:
         self.buf += chunk
         out = []
-        while self.phase != "done":
-            if not self.array_open:                       # find this phase's array start
-                key = '"nodes"' if self.phase == "nodes" else '"expansions"'
-                k = self.buf.find(key, self.scan)
-                if k == -1:
-                    return out
-                b = self.buf.find("[", k)
-                if b == -1:
-                    return out
-                self.scan = b + 1
-                self.array_open = True
-                self.depth = 0
-                self.elem_start = None
-                self.in_str = False
-                self.esc = False
-            buf, i, n, closed = self.buf, self.scan, len(self.buf), False
-            while i < n:
-                c = buf[i]
-                if self.in_str:
-                    if self.esc:
-                        self.esc = False
-                    elif c == "\\":
-                        self.esc = True
-                    elif c == '"':
-                        self.in_str = False
+        if self.done:
+            return out
+        if self.array_start is None:                       # locate `"nodes": [` once
+            k = self.buf.find('"nodes"')
+            if k == -1:
+                return out
+            b = self.buf.find("[", k)
+            if b == -1:
+                return out
+            self.array_start = b
+            self.scan = b + 1
+        buf, i, n = self.buf, self.scan, len(self.buf)
+        while i < n:
+            c = buf[i]
+            if self.in_str:
+                if self.esc:
+                    self.esc = False
+                elif c == "\\":
+                    self.esc = True
                 elif c == '"':
-                    self.in_str = True
-                elif c == "{":
-                    if self.depth == 0:
-                        self.elem_start = i
-                    self.depth += 1
-                elif c == "}":
-                    self.depth -= 1
-                    if self.depth == 0 and self.elem_start is not None:
-                        try:
-                            out.append((self.phase, json.loads(buf[self.elem_start:i + 1])))
-                        except Exception:
-                            pass
-                        self.elem_start = None
-                elif c == "]" and self.depth == 0:
-                    closed = True
-                    i += 1
-                    break
+                    self.in_str = False
+            elif c == '"':
+                self.in_str = True
+            elif c == "{":
+                if self.depth == 0:
+                    self.elem_start = i
+                self.depth += 1
+            elif c == "}":
+                self.depth -= 1
+                if self.depth == 0 and self.elem_start is not None:
+                    try:
+                        out.append(json.loads(buf[self.elem_start:i + 1]))
+                    except Exception:
+                        pass
+                    self.elem_start = None
+            elif c == "]" and self.depth == 0:
+                self.done = True
                 i += 1
-            self.scan = i
-            if not closed:
-                return out                                # need more chunk
-            self.array_open = False
-            self.phase = "expansions" if self.phase == "nodes" else "done"
+                break
+            i += 1
+        self.scan = i
         return out

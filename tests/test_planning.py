@@ -1,16 +1,14 @@
 from workspace_runtime import planning
-from workspace_runtime.planning import PlanBatch, WorkItem, ExpansionSpec, set_planner, get_planner
+from workspace_runtime.planning import PlanBatch, WorkItem, set_planner, get_planner
 
 def test_planbatch_validates_and_roundtrips():
-    b = PlanBatch(
-        nodes=[
-            WorkItem(id="s1", node_type="web_search", inputs={"q": "x"}),
-            WorkItem(id="f1", node_type="fetch", inputs={}, deps=["s1"]),
-        ],
-        expansions=[ExpansionSpec(watches=["f1"])],
-    )
+    b = PlanBatch(nodes=[
+        WorkItem(id="s1", node_type="web_search", inputs={"q": "x"}),
+        WorkItem(id="f1", node_type="fetch", inputs={}, deps=["s1"]),
+        WorkItem(id="exp", node_type="ExpansionPoint", inputs={}, deps=["f1"]),
+    ])
     assert b.nodes[1].deps == ["s1"]
-    assert b.expansions[0].watches == ["f1"]
+    assert b.nodes[2].node_type == "ExpansionPoint"
 
 def test_planner_hook_is_injectable():
     async def stub(goal, view):
