@@ -35,7 +35,7 @@ async def planner_forward(ctx):
     for item in batch.nodes:
         parent = resolve(item.parent) if item.parent else None
         deps = [resolve(d) for d in item.deps]
-        real = ctx.add_node(item.node_type, item.inputs, deps=deps, parent=parent)
+        real = ctx.add_node(item.node_type, item.merged_inputs(), deps=deps, parent=parent)
         local_to_real[item.id] = real
     for exp in batch.expansions:
         ctx.add_expansion_point([resolve(w) for w in exp.watches])

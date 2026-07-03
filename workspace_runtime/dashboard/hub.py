@@ -6,7 +6,8 @@ def to_wire(e):
     if t == "GraphCreated":
         return {"kind": t, "graph_id": e.graph_id, "owner": e.owner}
     if t == "AddNode":
-        label = e.inputs.get("label") if isinstance(e.inputs, dict) else None
+        label = (e.inputs.get("label") or e.inputs.get("query") or e.inputs.get("question")
+                 if isinstance(e.inputs, dict) else None)
         return {"kind": t, "node_id": e.node_id, "graph_id": e.graph_id,
                 "node_type": e.node_type, "parent": e.parent,
                 "deps": list(e.deps), "label": label}

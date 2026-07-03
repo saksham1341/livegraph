@@ -1,12 +1,24 @@
 from __future__ import annotations
+from typing import Any
 from pydantic import BaseModel
+
+class KV(BaseModel):
+    key: str
+    value: str
+
 
 class WorkItem(BaseModel):
     id: str
     node_type: str
-    inputs: dict
+    inputs: dict[str, Any] = {}
+    # Structured-output strict schemas cannot populate a free-form dict, so scalar
+    # tool inputs travel as typed key/value pairs and are merged into `inputs`.
+    inputs_kv: list[KV] = []
     deps: list[str] = []
     parent: str | None = None
+
+    def merged_inputs(self) -> dict:
+        return {**self.inputs, **{kv.key: kv.value for kv in self.inputs_kv}}
 
 class ExpansionSpec(BaseModel):
     watches: list[str]

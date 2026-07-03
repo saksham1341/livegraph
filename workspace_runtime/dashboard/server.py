@@ -6,58 +6,128 @@ from starlette.routing import Route
 from workspace_runtime.dashboard.hub import DashboardHub
 
 INDEX_HTML = """<!doctype html>
-<meta charset="utf-8"><title>Workspace Runtime — live</title>
+<meta charset="utf-8"><title>Workspace Runtime - live graph</title>
 <style>
- body{margin:0;font:13px system-ui,sans-serif;background:#0f1117;color:#e6e6e6}
- header{padding:10px 14px;background:#171a23;border-bottom:1px solid #2a2f3a}
+ html,body{margin:0;height:100%;font:13px system-ui,sans-serif;background:#0f1117;color:#e6e6e6}
+ header{padding:9px 14px;background:#171a23;border-bottom:1px solid #2a2f3a;display:flex;gap:16px;align-items:center}
+ header b{font-weight:600}
  #demand{color:#7aa2ff}
- #board{display:flex;flex-wrap:wrap;gap:14px;padding:14px}
- .graph{border:1px solid #2a2f3a;border-radius:8px;padding:8px 10px;min-width:150px;background:#141721}
- .graph h4{margin:0 0 6px;font-size:11px;color:#8b93a7;font-weight:600}
- .node{display:flex;align-items:center;gap:6px;margin:3px 0;padding:3px 7px;border-radius:6px;background:#1b1f2b}
- .dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
- .PENDING .dot{background:#5b6270}.RUNNING .dot{background:#4a90ff;animation:p 1s infinite}
- .COMPLETE .dot{background:#3ecf7b}.FAILED .dot{background:#ff5c5c}
- .CANCELLED .dot{background:#5b6270}.CANCELLED .lbl{text-decoration:line-through;color:#7a808e}
- .FAILED .lbl{color:#ff9a9a}
- @keyframes p{50%{opacity:.35}}
- .type{color:#6b7280;font-size:11px}
+ .stat{color:#8b93a7}.stat span{color:#e6e6e6;font-weight:600}
+ .s-ok{color:#3ecf7b}.s-fail{color:#ff5c5c}.s-run{color:#4a90ff}
+ #wrap{position:absolute;top:41px;left:0;right:0;bottom:0;overflow:auto}
+ svg{display:block}
+ .edge{fill:none;stroke:#39415a;stroke-width:1.5;opacity:.75}
+ .edge.par{stroke-dasharray:3 3;opacity:.4}
+ .node rect{rx:7;stroke-width:1.5}
+ .node text{pointer-events:none}
+ .node .t{font-weight:600;font-size:11px}
+ .node .l{font-size:10px}
+ .PENDING rect{fill:#1b2130;stroke:#5b6270}.PENDING .t{fill:#c3c9d6}.PENDING .l{fill:#7a808e}
+ .RUNNING rect{fill:#12294a;stroke:#4a90ff}.RUNNING .t{fill:#dbe8ff}.RUNNING .l{fill:#9db9e8}
+ .RUNNING{animation:pulse 1.1s ease-in-out infinite}
+ .COMPLETE rect{fill:#123521;stroke:#3ecf7b}.COMPLETE .t{fill:#c6f5d8}.COMPLETE .l{fill:#7fc9a0}
+ .FAILED rect{fill:#3a1620;stroke:#ff5c5c}.FAILED .t{fill:#ffcccc}.FAILED .l{fill:#e79b9b}
+ .CANCELLED{opacity:.5}.CANCELLED rect{fill:#171a23;stroke:#3a3f4c}
+ .CANCELLED .t{fill:#7a808e;text-decoration:line-through}.CANCELLED .l{fill:#5b6270}
+ @keyframes pulse{50%{opacity:.55}}
+ #empty{padding:40px;color:#6b7280}
 </style>
-<header>Workspace Runtime — <span id="demand">connecting…</span></header>
-<div id="board"></div>
+<header>
+ <b>Workspace Runtime</b>
+ <span id="demand">connecting...</span>
+ <span class="stat">nodes <span id="c-total">0</span></span>
+ <span class="stat s-run">running <span id="c-run">0</span></span>
+ <span class="stat s-ok">done <span id="c-ok">0</span></span>
+ <span class="stat s-fail">failed <span id="c-fail">0</span></span>
+ <span class="stat">cancelled <span id="c-can">0</span></span>
+</header>
+<div id="wrap"><div id="empty">waiting for the first plan...</div></div>
 <script>
-const graphs = {};
-const board = document.getElementById('board');
+const nodes = {};            // id -> {type,label,status,deps,parent}
+const order = [];            // insertion order
+const wrap = document.getElementById('wrap');
 const demand = document.getElementById('demand');
-function render(){
-  board.innerHTML = '';
-  for(const gid of Object.keys(graphs)){
-    const g = graphs[gid];
-    const box = document.createElement('div'); box.className='graph';
-    const h = document.createElement('h4'); h.textContent = gid+'  (owner '+g.owner+')'; box.appendChild(h);
-    for(const nid of Object.keys(g.nodes)){
-      const n = g.nodes[nid];
-      const row = document.createElement('div'); row.className='node '+(n.status||'PENDING');
-      const d = document.createElement('span'); d.className='dot'; row.appendChild(d);
-      const lbl = document.createElement('span'); lbl.className='lbl'; lbl.textContent = (n.label||nid); row.appendChild(lbl);
-      const ty = document.createElement('span'); ty.className='type'; ty.textContent = n.type; row.appendChild(ty);
-      box.appendChild(row);
-    }
-    board.appendChild(box);
-  }
-}
+const NW=140, NH=38, COLW=190, ROWH=56, PADX=28, PADY=28;
+
+function setStatus(id, st){ if(nodes[id]) nodes[id].status = st; }
+
 function fold(ev){
-  if(ev.kind==='GraphCreated'){ graphs[ev.graph_id] = {owner:ev.owner, nodes:{}}; }
-  else if(ev.kind==='AddNode'){ (graphs[ev.graph_id]=graphs[ev.graph_id]||{owner:'?',nodes:{}}).nodes[ev.node_id]={type:ev.node_type,label:ev.label,status:'PENDING',deps:ev.deps}; }
-  else if(ev.kind==='UpdateNode'||ev.kind==='NodeComplete'||ev.kind==='NodeFailed'||ev.kind==='NodeCancelled'){
-    for(const gid in graphs){ const nd=graphs[gid].nodes[ev.node_id]; if(nd){ nd.status=ev.status; } }
+  if(ev.kind==='GraphCreated'){ /* graphs are implied by nodes; nothing to draw yet */ }
+  else if(ev.kind==='AddNode'){
+    if(!nodes[ev.node_id]) order.push(ev.node_id);
+    nodes[ev.node_id]={type:ev.node_type,label:ev.label,status:'PENDING',
+                       deps:ev.deps||[],parent:ev.parent};
   }
-  else if(ev.kind==='NeedPlanner'){ demand.textContent = 'NEED_PLANNER '+ev.reason; }
-  else if(ev.kind==='GraphComplete'){ /* could badge the graph as done */ }
+  else if(ev.kind==='UpdateNode'||ev.kind==='NodeComplete'||ev.kind==='NodeFailed'||ev.kind==='NodeCancelled'){
+    setStatus(ev.node_id, ev.status);
+  }
+  else if(ev.kind==='NeedPlanner'){ demand.textContent = 'NEED_PLANNER: '+ev.reason; }
 }
+
+function depthOf(){                       // longest path over deps -> column
+  const d={};
+  function calc(id, seen){
+    if(d[id]!=null) return d[id];
+    if(seen.has(id)) return 0;
+    seen.add(id);
+    let m=0; const n=nodes[id];
+    if(n) for(const dep of n.deps){ if(nodes[dep]) m=Math.max(m, calc(dep,seen)+1); }
+    d[id]=m; return m;
+  }
+  order.forEach(id=>calc(id,new Set()));
+  return d;
+}
+
+function render(){
+  const ids = order.filter(id=>nodes[id]);
+  document.getElementById('c-total').textContent = ids.length;
+  const cnt={RUNNING:0,COMPLETE:0,FAILED:0,CANCELLED:0};
+  ids.forEach(id=>{ const s=nodes[id].status; if(cnt[s]!=null) cnt[s]++; });
+  document.getElementById('c-run').textContent=cnt.RUNNING;
+  document.getElementById('c-ok').textContent=cnt.COMPLETE;
+  document.getElementById('c-fail').textContent=cnt.FAILED;
+  document.getElementById('c-can').textContent=cnt.CANCELLED;
+  if(!ids.length){ return; }
+
+  const depth = depthOf();
+  const cols={}; let maxCol=0;
+  ids.forEach(id=>{ const c=depth[id]; (cols[c]=cols[c]||[]).push(id); maxCol=Math.max(maxCol,c); });
+  const pos={}; let maxRows=0;
+  Object.keys(cols).forEach(c=>{
+    cols[c].forEach((id,i)=>{ pos[id]={x:PADX+c*COLW, y:PADY+i*ROWH}; });
+    maxRows=Math.max(maxRows, cols[c].length);
+  });
+  const W = PADX*2 + (maxCol+1)*COLW;
+  const H = PADY*2 + maxRows*ROWH;
+
+  const cx = id => pos[id].x, cy = id => pos[id].y;
+  let edges='', boxes='';
+  ids.forEach(id=>{
+    const n=nodes[id], p=pos[id];
+    (n.deps||[]).forEach(dep=>{ if(pos[dep]){
+      const x1=cx(dep)+NW, y1=cy(dep)+NH/2, x2=p.x, y2=p.y+NH/2;
+      edges+='<path class="edge" d="M'+x1+' '+y1+' C'+(x1+45)+' '+y1+' '+(x2-45)+' '+y2+' '+x2+' '+y2+'"/>';
+    }});
+    if(n.parent && pos[n.parent] && !(n.deps||[]).includes(n.parent)){
+      const x1=cx(n.parent)+NW, y1=cy(n.parent)+NH/2, x2=p.x, y2=p.y+NH/2;
+      edges+='<path class="edge par" d="M'+x1+' '+y1+' C'+(x1+45)+' '+y1+' '+(x2-45)+' '+y2+' '+x2+' '+y2+'"/>';
+    }
+    const lbl=(n.label||id).toString();
+    const short = lbl.length>22 ? lbl.slice(0,21)+'…' : lbl;
+    boxes+='<g class="node '+(n.status||'PENDING')+'" transform="translate('+p.x+','+p.y+')">'
+         + '<rect width="'+NW+'" height="'+NH+'"/>'
+         + '<text class="t" x="8" y="15">'+esc(n.type)+'</text>'
+         + '<text class="l" x="8" y="29">'+esc(short)+'</text></g>';
+  });
+  wrap.innerHTML='<svg width="'+W+'" height="'+H+'">'+edges+boxes+'</svg>';
+}
+function esc(s){ return (s==null?'':s.toString()).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+
+let dirty=false;
+function schedule(){ if(dirty) return; dirty=true; requestAnimationFrame(()=>{dirty=false; render();}); }
 const es = new EventSource('/events');
 es.onopen = ()=>{ demand.textContent='live'; };
-es.onmessage = (m)=>{ fold(JSON.parse(m.data)); render(); };
+es.onmessage = (m)=>{ fold(JSON.parse(m.data)); schedule(); };
 </script>
 """
 
