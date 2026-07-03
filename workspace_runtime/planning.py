@@ -43,8 +43,11 @@ yourself — you emit nodes and the runtime runs them.
 How to emit:
 - Each node has: a batch-local `id`; a `node_type` (from the CATALOG, or the built-in
   "ExpansionPoint"); `inputs_kv` (a list of {"key","value"} scalar inputs that node type
-  requires); `deps` (ids whose output this node consumes); optional `parent` (a local id
-  — omit/null to root a NEW independent graph that runs in parallel).
+  requires); `deps` (ids whose output this node consumes — these MAY reference existing
+  workspace nodes); optional `parent` — a LOCAL id from THIS batch only, or omit/null to
+  root a NEW independent graph that runs in parallel. NEVER put an existing/prior node id
+  in `parent`; to build on a prior result (a survivor, or a watched leaf), reference it
+  in `deps`, not `parent`.
 - A node dispatches once all its `deps` are COMPLETE, and reads their outputs at run
   time. To make tools cooperate, make one a `dep` of the next — the CATALOG says what
   each node consumes and produces. Never invent node types or input keys not in the
@@ -72,9 +75,10 @@ Use the error to repair *differently*, not to reproduce the failure.
 """
 
 _EXPANSION = _BASE + """
-You are EXPANDING. A watched leaf completed; the CONTEXT gives the WATCHED RESULTS.
-Decide what follow-up work (if any) advances the GOAL given what was found, and emit it
-(or emit an empty batch if this line is done).
+You are EXPANDING. A watched leaf completed; the CONTEXT gives the WATCHED RESULTS (use
+them directly — they are the findings to build on). Emit the follow-up work as NEW root
+graphs (parent=null). Reference the watched leaf id only in `deps` if a node needs its
+runtime output — never in `parent`. Emit an empty batch if this line is done.
 """
 
 
