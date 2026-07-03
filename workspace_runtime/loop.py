@@ -3,6 +3,7 @@ import asyncio
 from workspace_runtime.events import (
     Status, UpdateNode, NodeComplete, NodeFailed, NodeCancelled,
     AddNode, GraphCreated, NeedPlanner, DeleteNode, AddEdge, DeleteEdge,
+    GraphComplete,
 )
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.nodes import NodeContext, NODE_IMPLS, run_node
@@ -23,6 +24,7 @@ class EventLoop:
         self.goal = ""
         self.max_events = 10_000
         self._applied = 0
+        self._graph_completed = set()
 
     def subscribe(self, fn) -> None:
         self.subscribers.append(fn)
@@ -95,12 +97,27 @@ class EventLoop:
                 if rec and rec.node_type == "ExpansionPoint":
                     self.submit(NeedPlanner("EXPANSION",
                                 {"graph": None, "watched": list(rec.deps)}))
+                self._maybe_graph_complete(self.ws.graph_of(event.node_id))
                 self._drain_pending()
             case NodeFailed():
+                self._maybe_graph_complete(self.ws.graph_of(event.node_id))
                 self._handle_failure(event.node_id)
                 self._drain_pending()
+            case NodeCancelled():
+                self._maybe_graph_complete(self.ws.graph_of(event.node_id))
             case NeedPlanner():
                 self._handle_need_planner(event)
+
+    def _maybe_graph_complete(self, graph_id) -> None:
+        if graph_id in self._graph_completed:
+            return
+        members = self.ws.graphs.get(graph_id, set())
+        if not members:
+            return
+        terminal = {Status.COMPLETE, Status.FAILED, Status.CANCELLED}
+        if all(self.ws.nodes[n].status in terminal for n in members):
+            self._graph_completed.add(graph_id)
+            self.submit(GraphComplete(graph_id))
 
     def _handle_failure(self, node_id: str) -> None:
         cone = self.ws.compute_cone(node_id)
