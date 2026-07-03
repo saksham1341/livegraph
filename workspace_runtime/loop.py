@@ -172,6 +172,17 @@ class EventLoop:
         self.submit(AddNode(pid, None, "Planner", inputs, [], gid, pid))
 
     def _planner_view(self, event) -> dict:
+        if event.reason == "EXPANSION":
+            # Resolve the watched leaf ids to their results so the expansion planner
+            # can plan the next layer from what was FOUND, not just which ids finished
+            # (symmetric with how REPAIR resolves survivor ids to results below).
+            scope = event.scope_hint or {}
+            watched = {}
+            for nid in scope.get("watched", []):
+                rec = self.ws.nodes.get(nid)
+                if rec is not None and rec.status == Status.COMPLETE:
+                    watched[nid] = rec.result
+            return {"reason": "EXPANSION", "watched": watched}
         if event.reason != "REPAIR":
             return {"reason": event.reason, "scope": event.scope_hint}
         scope = event.scope_hint or {}
