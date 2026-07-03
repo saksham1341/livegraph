@@ -1,7 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from workspace_runtime.events import (
-    Status, AddNode, UpdateNode, DeleteNode, AddEdge, DeleteEdge,
+    Status, AddNode, UpdateNode,
     GraphCreated, NodeComplete, NodeFailed, NodeCancelled, GraphComplete,
 )
 
@@ -63,17 +63,6 @@ class Workspace:
                 rec = self.nodes[e.node_id]
                 for k, v in e.fields.items():
                     setattr(rec, k, v)
-            case DeleteNode():
-                rec = self.nodes.pop(e.node_id, None)
-                if rec:
-                    self.graphs.get(rec.graph_id, set()).discard(e.node_id)
-            case AddEdge():
-                self.rev_deps.setdefault(e.frm, set()).add(e.to)
-                self.nodes[e.to].deps.append(e.frm)
-                if self.nodes[e.frm].status != Status.COMPLETE:
-                    self.remaining_deps[e.to] = self.remaining_deps.get(e.to, 0) + 1
-            case DeleteEdge():
-                self.rev_deps.get(e.frm, set()).discard(e.to)
             case NodeComplete():
                 rec = self.nodes[e.node_id]
                 rec.status = Status.COMPLETE

@@ -1,6 +1,6 @@
 import asyncio
 from workspace_runtime.events import (
-    Status, GraphCreated, AddNode, UpdateNode, AddEdge,
+    Status, GraphCreated, AddNode, UpdateNode,
 )
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.loop import EventLoop
@@ -29,14 +29,16 @@ async def test_parentless_add_mints_graph_owned_by_planner():
     assert cg != "g0"                                  # a freshly minted graph
     assert ws.owns("P", cg)                            # owned by the planner
 
-async def test_write_locality_rejects_foreign_update_and_edge():
+async def test_planner_intent_is_add_only_and_write_local():
     ws = Workspace()
     loop = EventLoop(ws)
     loop.submit(GraphCreated("g1", "p1"))
-    loop.submit(AddNode("a", None, "Tool", {}, [], "g1", "p1"))   # owned by p1
-    loop.submit(UpdateNode("a", {"inputs": {"x": 9}}, emitter="p2"))  # foreign
-    loop.submit(AddEdge("a", "a", emitter="p2"))                      # foreign
+    loop.submit(AddNode("a", None, "Tool", {}, [], "g1", "p1"))       # owned by p1
+    # add-only invariant: a planner-tagged non-AddNode intent is rejected outright
+    loop.submit(UpdateNode("a", {"inputs": {"x": 9}}, emitter="p2"))
+    # write-locality: a foreign AddNode into p1's graph is rejected
+    loop.submit(AddNode("b", None, "Tool", {}, [], "g1", "p2"))
     await loop.run_until_idle()
     kinds = [type(e).__name__ for e in loop.rejected]
-    assert kinds.count("UpdateNode") == 1
-    assert kinds.count("AddEdge") == 1
+    assert kinds.count("UpdateNode") == 1     # add-only invariant
+    assert kinds.count("AddNode") == 1        # write-locality (foreign AddNode)

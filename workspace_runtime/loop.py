@@ -2,7 +2,7 @@ from __future__ import annotations
 import asyncio
 from workspace_runtime.events import (
     Status, UpdateNode, NodeComplete, NodeFailed, NodeCancelled,
-    AddNode, GraphCreated, NeedPlanner, DeleteNode, AddEdge, DeleteEdge,
+    AddNode, GraphCreated, NeedPlanner,
     GraphComplete,
 )
 from workspace_runtime.workspace import Workspace
@@ -43,23 +43,13 @@ class EventLoop:
     def _admit(self, event) -> bool:
         emitter = getattr(event, "emitter", None)
         if emitter is None:
-            return True
-        if isinstance(event, AddNode):
-            gid = event.graph_id
-        elif isinstance(event, (UpdateNode, DeleteNode)):
-            rec = self.ws.nodes.get(event.node_id)
-            gid = rec.graph_id if rec else None
-        elif isinstance(event, AddEdge):
-            rec = self.ws.nodes.get(event.to)
-            gid = rec.graph_id if rec else None
-        elif isinstance(event, DeleteEdge):
-            rec = self.ws.nodes.get(event.to)
-            gid = rec.graph_id if rec else None
-        else:
-            return True
-        if gid is None:
-            return True
-        o = self.ws.owners.get(gid)
+            return True                       # runtime facts / status updates: exempt
+        # Planner intent is AddNode-only. Removal and mutation are the runtime's
+        # deterministic job (cone-cancellation facts), so a planner never emits
+        # anything but AddNode -- reject any other emitter-tagged event.
+        if not isinstance(event, AddNode):
+            return False
+        o = self.ws.owners.get(event.graph_id)    # write-locality: own graphs only
         return not (o is not None and o[0] != emitter)
 
     def _planner_add_node(self, pid, node_type, inputs, deps=None, parent=None) -> str:

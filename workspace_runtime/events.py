@@ -9,7 +9,7 @@ class Status(str, Enum):
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
 
-# --- intent events (planners only) ---
+# --- planner intent: a planner emits ONLY AddNode ---
 @dataclass(frozen=True)
 class AddNode:
     node_id: str
@@ -20,27 +20,11 @@ class AddNode:
     graph_id: str
     emitter: str | None = None
 
+# --- runtime status transition (emitted by the loop, not planners) ---
 @dataclass(frozen=True)
 class UpdateNode:
     node_id: str
     fields: dict
-    emitter: str | None = None
-
-@dataclass(frozen=True)
-class DeleteNode:
-    node_id: str
-    emitter: str | None = None
-
-@dataclass(frozen=True)
-class AddEdge:
-    frm: str
-    to: str
-    emitter: str | None = None
-
-@dataclass(frozen=True)
-class DeleteEdge:
-    frm: str
-    to: str
     emitter: str | None = None
 
 # --- fact events (runtime only) ---
@@ -72,12 +56,12 @@ class NeedPlanner:
     reason: str            # BOOTSTRAP | REPAIR | EXPANSION
     scope_hint: object = None
 
-Event = (AddNode | UpdateNode | DeleteNode | AddEdge | DeleteEdge |
+Event = (AddNode | UpdateNode |
          GraphCreated | NodeComplete | NodeFailed | NodeCancelled |
          GraphComplete | NeedPlanner)
 
 _REGISTRY = {cls.__name__: cls for cls in (
-    AddNode, UpdateNode, DeleteNode, AddEdge, DeleteEdge,
+    AddNode, UpdateNode,
     GraphCreated, NodeComplete, NodeFailed, NodeCancelled,
     GraphComplete, NeedPlanner)}
 
