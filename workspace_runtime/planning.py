@@ -56,6 +56,11 @@ How to emit:
 - Emit a BOUNDED batch — do not enumerate an entire deep plan up front. Express depth
   with `expansions` that `watch` the leaf ids whose results should drive the next
   layer; a follow-up planner runs (given those results) when they complete.
+- CRUCIAL — use expansion for DISCOVERY: if the sub-tasks can only be known AFTER seeing
+  initial results (e.g. "find the top N X, then for EACH one you discover research Y"),
+  do NOT guess them. Emit a small discovery layer (e.g. a search+extract that finds the
+  items) plus an `expansions` entry that watches its leaf, so the follow-up planner
+  plans the next layer from the ACTUAL findings rather than from a guess.
 - Put INDEPENDENT lines in separate root graphs (parent=null) so they run in parallel
   and a failure only re-plans its own line.
 - List nodes in dependency order: a node's `deps`/`parent` must appear earlier in the
@@ -147,67 +152,76 @@ async def streaming_llm_planner(goal: str, view: dict):
     ) as stream:
         async for ev in stream:
             if ev.type == "text":
-                for obj in parser.feed(ev.text):
-                    yield WorkItem(**obj)
+                for kind, obj in parser.feed(ev.text):
+                    yield (ExpansionSpec(**obj) if kind == "expansions"
+                           else WorkItem(**obj))
 
 
 class _PlanJsonStream:
-    """Incrementally extracts complete objects from the `nodes` array of a streaming
-    PlanBatch JSON (arriving as text deltas), so each node is yielded the moment it
-    closes -- long before the full plan finishes generating."""
+    """Incrementally extracts complete objects from a streaming PlanBatch JSON. Scans
+    the `nodes` array first, then the `expansions` array, yielding (kind, obj) as each
+    object closes -- so both nodes AND expansions stream out live."""
 
     def __init__(self):
         self.buf = ""
-        self.array_start = None
         self.scan = 0
         self.depth = 0
         self.in_str = False
         self.esc = False
         self.elem_start = None
-        self.done = False
+        self.phase = "nodes"          # "nodes" -> "expansions" -> "done"
+        self.array_open = False
 
     def feed(self, chunk: str) -> list:
         self.buf += chunk
         out = []
-        if self.done:
-            return out
-        if self.array_start is None:                       # locate `"nodes": [` once
-            k = self.buf.find('"nodes"')
-            if k == -1:
-                return out
-            b = self.buf.find("[", k)
-            if b == -1:
-                return out
-            self.array_start = b
-            self.scan = b + 1
-        buf, i, n = self.buf, self.scan, len(self.buf)
-        while i < n:
-            c = buf[i]
-            if self.in_str:
-                if self.esc:
-                    self.esc = False
-                elif c == "\\":
-                    self.esc = True
+        while self.phase != "done":
+            if not self.array_open:                       # find this phase's array start
+                key = '"nodes"' if self.phase == "nodes" else '"expansions"'
+                k = self.buf.find(key, self.scan)
+                if k == -1:
+                    return out
+                b = self.buf.find("[", k)
+                if b == -1:
+                    return out
+                self.scan = b + 1
+                self.array_open = True
+                self.depth = 0
+                self.elem_start = None
+                self.in_str = False
+                self.esc = False
+            buf, i, n, closed = self.buf, self.scan, len(self.buf), False
+            while i < n:
+                c = buf[i]
+                if self.in_str:
+                    if self.esc:
+                        self.esc = False
+                    elif c == "\\":
+                        self.esc = True
+                    elif c == '"':
+                        self.in_str = False
                 elif c == '"':
-                    self.in_str = False
-            elif c == '"':
-                self.in_str = True
-            elif c == "{":
-                if self.depth == 0:
-                    self.elem_start = i
-                self.depth += 1
-            elif c == "}":
-                self.depth -= 1
-                if self.depth == 0 and self.elem_start is not None:
-                    try:
-                        out.append(json.loads(buf[self.elem_start:i + 1]))
-                    except Exception:
-                        pass
-                    self.elem_start = None
-            elif c == "]" and self.depth == 0:
-                self.done = True
+                    self.in_str = True
+                elif c == "{":
+                    if self.depth == 0:
+                        self.elem_start = i
+                    self.depth += 1
+                elif c == "}":
+                    self.depth -= 1
+                    if self.depth == 0 and self.elem_start is not None:
+                        try:
+                            out.append((self.phase, json.loads(buf[self.elem_start:i + 1])))
+                        except Exception:
+                            pass
+                        self.elem_start = None
+                elif c == "]" and self.depth == 0:
+                    closed = True
+                    i += 1
+                    break
                 i += 1
-                break
-            i += 1
-        self.scan = i
+            self.scan = i
+            if not closed:
+                return out                                # need more chunk
+            self.array_open = False
+            self.phase = "expansions" if self.phase == "nodes" else "done"
         return out
