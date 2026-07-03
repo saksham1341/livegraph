@@ -23,9 +23,11 @@ Rules:
   overall goal in inputs.goal.
 - Put a real, specific search query on each web_search; put the sub-question on each extract.
 - List nodes in dependency order (a node's deps/parent must appear earlier or already exist).
-- On a REPAIR view you are given the cancelled cone and the surviving completed results
-  (by id). Re-plan ONLY the failed line, and REUSE survivors by depending on their ids
-  directly - never redo completed work. Re-issue the final synthesize depending on the
+- On a REPAIR view you get `failed` (the node(s) that broke, each with an `error`),
+  `cancelled` (collateral to rebuild), and `survivors` (completed results by id). Use
+  the `error` to decide HOW to repair (e.g. a different query/source on a bad fetch).
+  Re-plan ONLY the failed line, REUSE survivors by depending on their ids directly
+  (never redo completed work), and re-issue the final synthesize depending on the
   surviving extract ids plus the new one.
 - Emit a single bounded batch; no ExpansionSpecs needed.
 """

@@ -187,14 +187,19 @@ class EventLoop:
             return {"reason": event.reason, "scope": event.scope_hint}
         scope = event.scope_hint or {}
         cone = set(scope.get("cone", []))
-        cancelled = []
+        failed, cancelled = [], []
         survivor_ids = set()
         for nid in cone:
             rec = self.ws.nodes.get(nid)
             if rec is None:
                 continue
-            cancelled.append({"id": nid, "node_type": rec.node_type,
-                              "inputs": rec.inputs, "deps": list(rec.deps)})
+            entry = {"id": nid, "node_type": rec.node_type,
+                     "inputs": rec.inputs, "deps": list(rec.deps)}
+            if rec.status == Status.FAILED:
+                entry["error"] = rec.error        # WHY it broke — the repair signal
+                failed.append(entry)              # the actual culprit(s)
+            else:
+                cancelled.append(entry)           # collateral downstream to rebuild
             for d in rec.deps:
                 if d not in cone:
                     survivor_ids.add(d)          # depended-on, outside the cone
@@ -203,7 +208,8 @@ class EventLoop:
             rec = self.ws.nodes.get(d)
             if rec is not None and rec.status == Status.COMPLETE:
                 survivors[d] = rec.result
-        return {"reason": "REPAIR", "cancelled": cancelled, "survivors": survivors}
+        return {"reason": "REPAIR", "failed": failed,
+                "cancelled": cancelled, "survivors": survivors}
 
     def _drain_pending(self) -> None:
         still = []
