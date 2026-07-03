@@ -15,6 +15,7 @@ class EventLoop:
         self.running: set[str] = set()
         self._gid = 0
         self._nid = 0
+        self._pending_graph = {}
         self.rejected: list = []
         self.pending_demands: list = []
         self.pending_repairs: list = []
@@ -66,9 +67,15 @@ class EventLoop:
             gid = self.alloc_graph()
             self.submit(GraphCreated(gid, pid))
         else:
-            gid = self.ws.graph_of(parent)
+            gid = self._graph_of_pending(parent)
+        self._pending_graph[nid] = gid
         self.submit(AddNode(nid, parent, node_type, inputs, deps, gid, pid))
         return nid
+
+    def _graph_of_pending(self, node_id) -> str:
+        if node_id in self.ws.nodes:
+            return self.ws.graph_of(node_id)
+        return self._pending_graph[node_id]
 
     def _planner_add_expansion_point(self, pid, deps) -> str:
         nid = self.alloc_node()
@@ -142,6 +149,7 @@ class EventLoop:
             inputs = {"script": script, "reason": event.reason, "scope": event.scope_hint}
             self.submit(AddNode(pid, None, "ScriptedPlanner", inputs, [], gid, pid))
             return
+        import workspace_runtime.planner_node  # noqa: F401 — registers the "Planner" node impl
         inputs = {"goal": self.goal, "reason": event.reason,
                   "scope": event.scope_hint, "view": self._planner_view(event)}
         self.submit(AddNode(pid, None, "Planner", inputs, [], gid, pid))
@@ -206,8 +214,13 @@ class EventLoop:
         return item
 
     async def _execute(self, rec) -> None:
+        impl = NODE_IMPLS.get(rec.node_type)
+        if impl is None:
+            self.running.discard(rec.node_id)
+            self.submit(NodeFailed(rec.node_id, f"no impl for node_type {rec.node_type!r}"))
+            return
         ctx = self._make_ctx(rec)
-        status, payload = await run_node(NODE_IMPLS[rec.node_type], ctx)
+        status, payload = await run_node(impl, ctx)
         self.running.discard(rec.node_id)
         if status == "complete":
             self.submit(NodeComplete(rec.node_id, payload))
