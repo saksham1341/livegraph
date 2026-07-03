@@ -2,6 +2,7 @@
 synthesize tool contract and the REPAIR-reuse rule. Installed via planning.set_planner."""
 from __future__ import annotations
 import os
+import json
 
 RESEARCH_SYSTEM_PROMPT = """You are the planner for a streaming research runtime.
 Given a research GOAL, emit a BOUNDED PlanBatch of work using ONLY these node types:
@@ -47,3 +48,86 @@ async def research_planner(goal, view):
         messages=[{"role": "user", "content": user}], output_format=PlanBatch,
     )
     return resp.parsed_output
+
+
+class _PlanJsonStream:
+    """Incrementally extracts complete objects from the `nodes` array of a streaming
+    PlanBatch JSON (arriving as text deltas), so each node can be yielded the moment
+    it closes -- long before the full plan finishes generating."""
+
+    def __init__(self):
+        self.buf = ""
+        self.array_start = None
+        self.scan = 0
+        self.depth = 0
+        self.in_str = False
+        self.esc = False
+        self.elem_start = None
+        self.done = False
+
+    def feed(self, chunk: str) -> list:
+        self.buf += chunk
+        out = []
+        if self.done:
+            return out
+        if self.array_start is None:                      # locate `"nodes": [` once
+            k = self.buf.find('"nodes"')
+            if k == -1:
+                return out
+            b = self.buf.find("[", k)
+            if b == -1:
+                return out
+            self.array_start = b
+            self.scan = b + 1
+        buf, i, n = self.buf, self.scan, len(self.buf)
+        while i < n:
+            c = buf[i]
+            if self.in_str:
+                if self.esc:
+                    self.esc = False
+                elif c == "\\":
+                    self.esc = True
+                elif c == '"':
+                    self.in_str = False
+            elif c == '"':
+                self.in_str = True
+            elif c == "{":
+                if self.depth == 0:
+                    self.elem_start = i
+                self.depth += 1
+            elif c == "}":
+                self.depth -= 1
+                if self.depth == 0 and self.elem_start is not None:
+                    try:
+                        out.append(json.loads(buf[self.elem_start:i + 1]))
+                    except Exception:
+                        pass
+                    self.elem_start = None
+            elif c == "]" and self.depth == 0:
+                self.done = True
+                i += 1
+                break
+            i += 1
+        self.scan = i
+        return out
+
+
+async def streaming_research_planner(goal, view):
+    """Streaming variant: yields each WorkItem as its object closes in the LLM stream,
+    so the runtime dispatches early nodes while later ones are still being generated."""
+    from anthropic import AsyncAnthropicBedrock
+    from workspace_runtime.planning import PlanBatch, WorkItem
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    model = os.environ.get("BEDROCK_MODEL_ID",
+                           "us.anthropic.claude-sonnet-4-5-20250929-v1:0")
+    client = AsyncAnthropicBedrock(aws_region=region, max_retries=8)
+    user = f"GOAL:\n{goal}\n\nWORKSPACE VIEW:\n{view}\n\nEmit the next bounded PlanBatch."
+    parser = _PlanJsonStream()
+    async with client.messages.stream(
+        model=model, max_tokens=16000, system=RESEARCH_SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user}], output_format=PlanBatch,
+    ) as stream:
+        async for ev in stream:
+            if ev.type == "text":
+                for obj in parser.feed(ev.text):
+                    yield WorkItem(**obj)

@@ -98,7 +98,9 @@ async def main():
                              "research.log"), "w")
     loop.subscribe(_make_logger(ws, logf))
     loop.goal = question
-    planning.set_planner(prompt.research_planner)
+    streaming = "--stream" in sys.argv
+    planning.set_planner(prompt.streaming_research_planner if streaming
+                         else prompt.research_planner)
 
     port = int(os.environ.get("DASH_PORT", "8000"))
     config = uvicorn.Config(make_app(hub), host="127.0.0.1", port=port, log_level="warning")
