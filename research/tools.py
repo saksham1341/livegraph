@@ -38,14 +38,19 @@ async def fetch_node(ctx):
     links = [r["link"] for r in (search["results"] if search else []) if r.get("link")]
     if not links:
         raise ValueError("fetch: no url in inputs and no upstream search results")
-    last = None
-    for url in links[:4]:                      # real sources 403/paywall; try the next
+    pages = []
+    for url in links[:6]:                       # gather the first few that fetch cleanly
         try:
-            return await backends.fetch_url(url)
-        except Exception as exc:               # noqa: BLE001
-            last = exc
-    raise RuntimeError(f"fetch: all {min(len(links), 4)} sources failed; "
-                       f"last={type(last).__name__}: {last}")
+            pages.append(await backends.fetch_url(url))
+        except Exception:                       # noqa: BLE001 - skip 403/paywall/timeout
+            continue
+        if len(pages) >= 3:
+            break
+    if not pages:
+        raise RuntimeError("fetch: every candidate source failed to load")
+    combined = "\n\n".join(f"[source: {p['url']}]\n{p['text']}" for p in pages)
+    return {"url": pages[0]["url"], "text": combined,
+            "sources": [p["url"] for p in pages]}
 
 
 async def extract_node(ctx):
@@ -81,8 +86,9 @@ def register_research_tools() -> None:
         inputs={"query": "the web query to run"})
     register_tool(
         "fetch", fetch_node,
-        description="Retrieves a web page and returns its cleaned readable {url, text}. "
-                    "Takes the URL from an upstream dependency that provides links.",
+        description="Retrieves the top few web pages from an upstream result set and "
+                    "returns their combined cleaned {url, text, sources}. Consumes a "
+                    "dependency that provides links.",
         inputs={})
     register_tool(
         "extract", extract_node,
