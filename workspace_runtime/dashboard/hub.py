@@ -1,5 +1,14 @@
 from __future__ import annotations
 import asyncio
+import json
+
+
+def _jsonable(v):
+    try:
+        json.dumps(v)
+        return v
+    except Exception:
+        return str(v)
 
 def to_wire(e):
     t = type(e).__name__
@@ -10,7 +19,8 @@ def to_wire(e):
                  if isinstance(e.inputs, dict) else None)
         return {"kind": t, "node_id": e.node_id, "graph_id": e.graph_id,
                 "node_type": e.node_type, "parent": e.parent,
-                "deps": list(e.deps), "label": label}
+                "deps": list(e.deps), "label": label,
+                "inputs": _jsonable(e.inputs)}
     if t == "UpdateNode":
         st = e.fields.get("status") if isinstance(e.fields, dict) else None
         if st is None:
@@ -18,7 +28,8 @@ def to_wire(e):
         return {"kind": t, "node_id": e.node_id,
                 "status": getattr(st, "value", st)}
     if t == "NodeComplete":
-        return {"kind": t, "node_id": e.node_id, "status": "COMPLETE"}
+        return {"kind": t, "node_id": e.node_id, "status": "COMPLETE",
+                "result": _jsonable(e.result)}
     if t == "NodeFailed":
         return {"kind": t, "node_id": e.node_id, "status": "FAILED", "error": e.error}
     if t == "NodeCancelled":

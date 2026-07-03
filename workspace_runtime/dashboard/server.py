@@ -51,6 +51,16 @@ INDEX_HTML = """<!doctype html>
  .CANCELLED .t{fill:#7a808e;text-decoration:line-through}.CANCELLED .l{fill:#5b6270}
  @keyframes pulse{50%{opacity:.55}}
  #empty{padding:40px;color:#6b7280}
+ .node{cursor:pointer}
+ #panel{position:fixed;top:47px;right:0;bottom:0;width:400px;max-width:92vw;background:#141721;border-left:1px solid #2a2f3a;display:flex;flex-direction:column;z-index:20;box-shadow:-8px 0 24px rgba(0,0,0,.4)}
+ #panel[hidden]{display:none}
+ #panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;background:#171a23;border-bottom:1px solid #2a2f3a}
+ #panel-title{font-weight:600;font-size:12px;word-break:break-all}
+ #panel-close{background:none;border:0;color:#8b93a7;font-size:16px;cursor:pointer;flex:0 0 auto}
+ #panel-close:hover{color:#e6e6e6}
+ #panel-body{padding:12px;overflow:auto}
+ #panel-body h4{margin:8px 0 4px;color:#7aa2ff;font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+ #panel-body pre{margin:0;white-space:pre-wrap;word-break:break-word;background:#0f1117;border:1px solid #2a2f3a;border-radius:6px;padding:8px;font:11px ui-monospace,SFMono-Regular,monospace;color:#c3c9d6;max-height:42vh;overflow:auto}
 </style>
 <header>
  <b>Workspace Runtime</b>
@@ -64,6 +74,10 @@ INDEX_HTML = """<!doctype html>
  <span class="stat">cancelled <span id="c-can">0</span></span>
 </header>
 <div id="wrap"><div id="empty">Enter a goal above and press Run to invoke the system.</div></div>
+<div id="panel" hidden>
+ <div id="panel-head"><span id="panel-title"></span><button id="panel-close" title="Close (Esc)">✕</button></div>
+ <div id="panel-body"></div>
+</div>
 <script>
 const nodes = {};
 const order = [];
@@ -87,6 +101,7 @@ goalIn.addEventListener('keydown', e=>{ if(e.key==='Enter') invoke(); });
 function resetView(){
   for(const k in nodes) delete nodes[k];
   order.length = 0;
+  closePanel();
   wrap.innerHTML = '<div id="empty">running…</div>';
 }
 
@@ -97,9 +112,11 @@ function fold(ev){
   else if(ev.kind==='AddNode'){
     if(!nodes[ev.node_id]) order.push(ev.node_id);
     nodes[ev.node_id]={type:ev.node_type,label:ev.label,status:'PENDING',
-                       deps:ev.deps||[],parent:ev.parent};
+                       deps:ev.deps||[],parent:ev.parent,inputs:ev.inputs,result:undefined,error:undefined};
   }
-  else if(ev.kind==='UpdateNode'||ev.kind==='NodeComplete'||ev.kind==='NodeFailed'||ev.kind==='NodeCancelled'){
+  else if(ev.kind==='NodeComplete'){ setStatus(ev.node_id, ev.status); if(nodes[ev.node_id]) nodes[ev.node_id].result = ev.result; }
+  else if(ev.kind==='NodeFailed'){ setStatus(ev.node_id, ev.status); if(nodes[ev.node_id]) nodes[ev.node_id].error = ev.error; }
+  else if(ev.kind==='UpdateNode'||ev.kind==='NodeCancelled'){
     setStatus(ev.node_id, ev.status);
   }
   else if(ev.kind==='NeedPlanner'){ demand.textContent = 'NEED_PLANNER: '+ev.reason; }
@@ -154,17 +171,43 @@ function render(){
     }
     const lbl=(n.label||id).toString();
     const short = lbl.length>22 ? lbl.slice(0,21)+'…' : lbl;
-    boxes+='<g class="node '+(n.status||'PENDING')+'" transform="translate('+p.x+','+p.y+')">'
+    boxes+='<g class="node '+(n.status||'PENDING')+'" transform="translate('+p.x+','+p.y+')" onclick="openPanel(\''+id+'\')">'
          + '<rect width="'+NW+'" height="'+NH+'"/>'
          + '<text class="t" x="8" y="15">'+esc(n.type)+'</text>'
          + '<text class="l" x="8" y="29">'+esc(short)+'</text></g>';
   });
   wrap.innerHTML='<svg width="'+W+'" height="'+H+'">'+edges+boxes+'</svg>';
+  renderPanel();
 }
 function esc(s){ return (s==null?'':s.toString()).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
 
 let dirty=false;
 function schedule(){ if(dirty) return; dirty=true; requestAnimationFrame(()=>{dirty=false; render();}); }
+let openId = null;
+function pretty(v){
+  if(v===undefined) return '(pending)';
+  if(v===null) return 'null';
+  if(typeof v==='string') return v;
+  try{ return JSON.stringify(v,null,2); }catch(e){ return String(v); }
+}
+function renderPanel(){
+  if(openId==null) return;
+  const n = nodes[openId];
+  const panel = document.getElementById('panel');
+  if(!n){ panel.hidden=true; openId=null; return; }
+  document.getElementById('panel-title').textContent = n.type+'  ['+openId+']  \u00b7 '+(n.status||'PENDING');
+  const inp = (n.inputs && Object.keys(n.inputs).length) ? pretty(n.inputs) : '(none)';
+  let out;
+  if(n.status==='FAILED') out = n.error || '(failed \u2014 no message)';
+  else if(n.result!==undefined) out = pretty(n.result);
+  else out = '(not complete yet)';
+  document.getElementById('panel-body').innerHTML =
+    '<h4>Input</h4><pre>'+esc(inp)+'</pre><h4>Output</h4><pre>'+esc(out)+'</pre>';
+}
+function openPanel(id){ openId=id; document.getElementById('panel').hidden=false; renderPanel(); }
+function closePanel(){ openId=null; document.getElementById('panel').hidden=true; }
+document.getElementById('panel-close').onclick = closePanel;
+document.addEventListener('keydown', e=>{ if(e.key==='Escape') closePanel(); });
 const es = new EventSource('/events');
 es.onopen = ()=>{ if(demand.textContent==='connecting…') demand.textContent='ready'; };
 es.onmessage = (m)=>{ fold(JSON.parse(m.data)); schedule(); };
