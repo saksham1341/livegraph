@@ -18,7 +18,9 @@ class EventLoop:
         self.rejected: list = []
         self.pending_demands: list = []
         self.pending_repairs: list = []
-        self.bootstrap_script = None   # fn(planner_id, graph_id) -> [events]
+        self.bootstrap_script = None
+        self.max_events = 10_000
+        self._applied = 0
 
     def subscribe(self, fn) -> None:
         self.subscribers.append(fn)
@@ -71,7 +73,7 @@ class EventLoop:
         self.pending_repairs = rest
         owner_graph = self.ws.graph_of(node_id)
         o = self.ws.owners.get(owner_graph)
-        if o is not None and o[1]:           # live owner -> queue
+        if o is not None and o[1]:
             self.pending_repairs.append(merged)
             return
         self._execute_repair(merged)
@@ -173,6 +175,9 @@ class EventLoop:
                 self.rejected.append(event)
                 continue
             self.ws.apply(event)
+            self._applied += 1
+            if self._applied > self.max_events:
+                raise RuntimeError("event budget exceeded")
             for fn in self.subscribers:
                 fn(event)
             self.react(event)
