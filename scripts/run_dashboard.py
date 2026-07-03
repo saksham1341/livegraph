@@ -1,9 +1,10 @@
 """Live dashboard. Default: a deterministic self-healing DEMO (no API key needed).
 `--real`: use the real Anthropic planner (needs credentials).
-Run: uv run python scripts/run_dashboard.py      (then open http://127.0.0.1:8000)
+Run: uv run python scripts/run_dashboard.py      (then open http://127.0.0.1:{port})
      uv run python scripts/run_dashboard.py --real
 """
-import asyncio, sys
+import asyncio, sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import uvicorn
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.loop import EventLoop
@@ -13,6 +14,16 @@ from workspace_runtime.planning import PlanBatch, WorkItem
 import workspace_runtime.planner_node
 from workspace_runtime.dashboard.hub import DashboardHub
 from workspace_runtime.dashboard.server import make_app
+
+def _load_dotenv(name=".env"):
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), name)
+    if not os.path.exists(p):
+        return
+    for line in open(p):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
 
 async def _slow_echo(ctx):
     await asyncio.sleep(0.6)
@@ -59,17 +70,30 @@ async def main():
     ws = Workspace(); loop = EventLoop(ws); loop.max_events = 3000
     loop.subscribe(hub.publish)
     install_tools()
-    if real:
-        loop.goal = "List three sorting algorithms and one fact about each."
+    research_goal = (
+        "Research goal: compare three sorting algorithms (quicksort, mergesort, heapsort) "
+        "on time complexity and one real-world use of each. "
+        "Available node_types: web_search, fetch, extract, synthesize. "
+        "Plan two or three INDEPENDENT research chains (each a root graph, parent=null): "
+        "web_search -> fetch -> extract. Then one final synthesize node that deps on every "
+        "extract. Keep it to a single bounded batch; no ExpansionSpecs needed."
+    )
+    if "--bedrock" in sys.argv:
+        _load_dotenv()
+        loop.goal = research_goal
+        planning.set_planner(planning.bedrock_planner)
+    elif real:
+        loop.goal = research_goal
         planning.set_planner(planning.anthropic_planner)
     else:
         loop.goal = "Two parallel research lines with one failing source."
         planning.set_planner(demo_planner_factory())
-    config = uvicorn.Config(make_app(hub), host="127.0.0.1", port=8000, log_level="warning")
+    port = int(os.environ.get("DASH_PORT", "8000"))
+    config = uvicorn.Config(make_app(hub), host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
     server_task = asyncio.create_task(server.serve())
     await asyncio.sleep(1.0)
-    print("\n  Dashboard live at http://127.0.0.1:8000  — open it now.")
+    print(f"\n  Dashboard live at http://127.0.0.1:{port}  — open it now.")
     print("  Starting the run in 4s (open the page first to watch it build live)...\n")
     await asyncio.sleep(4.0)
     await loop.run_until_idle()

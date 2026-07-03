@@ -1,7 +1,8 @@
 """Manual smoke test: runs the REAL Anthropic planner. Requires ANTHROPIC creds + network.
 Run: uv run python scripts/smoke_planner.py
 Not part of the pytest suite (no network in CI)."""
-import asyncio
+import asyncio, sys, os
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.loop import EventLoop
 from workspace_runtime.nodes import register_node

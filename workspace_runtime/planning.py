@@ -59,3 +59,25 @@ async def anthropic_planner(goal: str, view: dict) -> PlanBatch:
         output_format=PlanBatch,
     )
     return resp.parsed_output
+
+
+async def bedrock_planner(goal: str, view: dict) -> PlanBatch:
+    """Same planner via Amazon Bedrock (uses the AWS credential chain + AWS_REGION)."""
+    import os
+    from anthropic import AsyncAnthropicBedrock
+    region = os.environ.get("AWS_REGION", "us-east-1")
+    model = os.environ.get("BEDROCK_MODEL_ID", "anthropic.claude-opus-4-8")
+    client = AsyncAnthropicBedrock(aws_region=region)
+    user = (
+        f"GOAL:\n{goal}\n\nWORKSPACE VIEW (available node types, current scope, and — "
+        f"for repair — the cancelled work and surviving results you may depend on):\n{view}\n\n"
+        f"Emit the next bounded PlanBatch."
+    )
+    resp = await client.messages.parse(
+        model=model,
+        max_tokens=16000,
+        system=SYSTEM_PROMPT,
+        messages=[{"role": "user", "content": user}],
+        output_format=PlanBatch,
+    )
+    return resp.parsed_output
