@@ -171,7 +171,7 @@ function render(){
     }
     const lbl=(n.label||id).toString();
     const short = lbl.length>22 ? lbl.slice(0,21)+'…' : lbl;
-    boxes+='<g class="node '+(n.status||'PENDING')+'" transform="translate('+p.x+','+p.y+')" onclick="openPanel(\''+id+'\')">'
+    boxes+='<g class="node '+(n.status||'PENDING')+'" data-id="'+esc(id)+'" transform="translate('+p.x+','+p.y+')">'
          + '<rect width="'+NW+'" height="'+NH+'"/>'
          + '<text class="t" x="8" y="15">'+esc(n.type)+'</text>'
          + '<text class="l" x="8" y="29">'+esc(short)+'</text></g>';
@@ -208,6 +208,7 @@ function openPanel(id){ openId=id; document.getElementById('panel').hidden=false
 function closePanel(){ openId=null; document.getElementById('panel').hidden=true; }
 document.getElementById('panel-close').onclick = closePanel;
 document.addEventListener('keydown', e=>{ if(e.key==='Escape') closePanel(); });
+wrap.addEventListener('click', e=>{ const g=e.target.closest('g.node'); if(g) openPanel(g.getAttribute('data-id')); });
 const es = new EventSource('/events');
 es.onopen = ()=>{ if(demand.textContent==='connecting…') demand.textContent='ready'; };
 es.onmessage = (m)=>{ fold(JSON.parse(m.data)); schedule(); };
