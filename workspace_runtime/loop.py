@@ -1,7 +1,8 @@
 from __future__ import annotations
 import asyncio
 from workspace_runtime.events import (
-    Status, UpdateNode, NodeComplete, NodeFailed, AddNode, GraphCreated, NeedPlanner,
+    Status, UpdateNode, NodeComplete, NodeFailed, NodeCancelled,
+    AddNode, GraphCreated, NeedPlanner,
 )
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.nodes import NodeContext, NODE_IMPLS, run_node
@@ -16,6 +17,7 @@ class EventLoop:
         self._nid = 0
         self.rejected: list = []
         self.pending_demands: list = []
+        self.pending_repairs: list = []
         self.bootstrap_script = None   # fn(planner_id, graph_id) -> [events]
 
     def subscribe(self, fn) -> None:
@@ -36,7 +38,7 @@ class EventLoop:
         if isinstance(event, AddNode) and event.emitter is not None:
             o = self.ws.owners.get(event.graph_id)
             if o is not None and o[0] != event.emitter:
-                return False   # foreign write into an owned graph
+                return False
         return True
 
     def react(self, event) -> None:
@@ -52,16 +54,42 @@ class EventLoop:
                                 {"graph": None, "watched": list(rec.deps)}))
                 self._drain_pending()
             case NodeFailed():
+                self._handle_failure(event.node_id)
                 self._drain_pending()
             case NeedPlanner():
                 self._handle_need_planner(event)
+
+    def _handle_failure(self, node_id: str) -> None:
+        cone = self.ws.compute_cone(node_id)
+        merged = set(cone)
+        rest = []
+        for c in self.pending_repairs:
+            if c & merged:
+                merged |= c
+            else:
+                rest.append(c)
+        self.pending_repairs = rest
+        owner_graph = self.ws.graph_of(node_id)
+        o = self.ws.owners.get(owner_graph)
+        if o is not None and o[1]:           # live owner -> queue
+            self.pending_repairs.append(merged)
+            return
+        self._execute_repair(merged)
+
+    def _execute_repair(self, cone: set) -> None:
+        for nid in cone:
+            rec = self.ws.nodes.get(nid)
+            if rec and rec.status not in (Status.COMPLETE,
+                                          Status.CANCELLED, Status.FAILED):
+                self.submit(NodeCancelled(nid))
+        self.submit(NeedPlanner("REPAIR", {"cone": list(cone), "graph": None}))
 
     def _handle_need_planner(self, event) -> None:
         scope = event.scope_hint or {}
         gid = scope.get("graph") if isinstance(scope, dict) else None
         if gid is not None:
             o = self.ws.owners.get(gid)
-            if o is not None and o[1]:      # live owner -> queue
+            if o is not None and o[1]:
                 self.pending_demands.append(event)
                 return
         self.dispatch_planner(event)
@@ -84,10 +112,18 @@ class EventLoop:
             gid = scope.get("graph") if isinstance(scope, dict) else None
             o = self.ws.owners.get(gid) if gid else None
             if o is not None and o[1]:
-                still.append(dem)       # owner still live
+                still.append(dem)
             else:
                 self.dispatch_planner(dem)
         self.pending_demands = still
+        ready, waiting = [], []
+        for cone in self.pending_repairs:
+            live = any(self.ws.owners.get(self.ws.graph_of(n), [None, False])[1]
+                       for n in cone if n in self.ws.nodes)
+            (waiting if live else ready).append(cone)
+        self.pending_repairs = waiting
+        for cone in ready:
+            self._execute_repair(cone)
 
     def _maybe_dispatch(self, node_id: str) -> None:
         rec = self.ws.nodes.get(node_id)
