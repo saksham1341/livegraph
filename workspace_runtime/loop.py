@@ -215,6 +215,7 @@ class EventLoop:
         emit = None
         add_node = None
         add_ep = None
+        node_exists = None
         if rec.node_type_is_planner():
             pid = rec.node_id
             def emit(item, _pid=pid):
@@ -223,8 +224,11 @@ class EventLoop:
                 return self._planner_add_node(_pid, node_type, inputs, deps, parent)
             def add_ep(deps, _pid=pid):
                 return self._planner_add_expansion_point(_pid, deps)
+            def node_exists(nid, _ws=self.ws):
+                return nid in _ws.nodes
         return NodeContext(rec.node_id, rec.inputs, dep_results, emit,
-                           add_node=add_node, add_expansion_point=add_ep)
+                           add_node=add_node, add_expansion_point=add_ep,
+                           node_exists=node_exists)
 
     def _tag_emitter(self, item, pid):
         from dataclasses import replace
