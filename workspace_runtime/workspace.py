@@ -20,7 +20,8 @@ class NodeRecord:
     owner_id: str | None = None
 
     def node_type_is_planner(self) -> bool:
-        return self.node_type in ("ScriptedPlanner", "SlowPlanner", "Planner", "HeldPlanner")
+        return self.node_type in ("ScriptedPlanner", "SlowPlanner", "Planner",
+                                  "HeldPlanner", "RootingPlanner")
 
 class Workspace:
     def __init__(self):

@@ -2,7 +2,7 @@ from __future__ import annotations
 import asyncio
 from workspace_runtime.events import (
     Status, UpdateNode, NodeComplete, NodeFailed, NodeCancelled,
-    AddNode, GraphCreated, NeedPlanner,
+    AddNode, GraphCreated, NeedPlanner, DeleteNode, AddEdge, DeleteEdge,
 )
 from workspace_runtime.workspace import Workspace
 from workspace_runtime.nodes import NodeContext, NODE_IMPLS, run_node
@@ -37,11 +37,44 @@ class EventLoop:
         return f"n{self._nid}"
 
     def _admit(self, event) -> bool:
-        if isinstance(event, AddNode) and event.emitter is not None:
-            o = self.ws.owners.get(event.graph_id)
-            if o is not None and o[0] != event.emitter:
-                return False
-        return True
+        emitter = getattr(event, "emitter", None)
+        if emitter is None:
+            return True
+        if isinstance(event, AddNode):
+            gid = event.graph_id
+        elif isinstance(event, (UpdateNode, DeleteNode)):
+            rec = self.ws.nodes.get(event.node_id)
+            gid = rec.graph_id if rec else None
+        elif isinstance(event, AddEdge):
+            rec = self.ws.nodes.get(event.to)
+            gid = rec.graph_id if rec else None
+        elif isinstance(event, DeleteEdge):
+            rec = self.ws.nodes.get(event.to)
+            gid = rec.graph_id if rec else None
+        else:
+            return True
+        if gid is None:
+            return True
+        o = self.ws.owners.get(gid)
+        return not (o is not None and o[0] != emitter)
+
+    def _planner_add_node(self, pid, node_type, inputs, deps=None, parent=None) -> str:
+        deps = list(deps or [])
+        nid = self.alloc_node()
+        if parent is None:
+            gid = self.alloc_graph()
+            self.submit(GraphCreated(gid, pid))
+        else:
+            gid = self.ws.graph_of(parent)
+        self.submit(AddNode(nid, parent, node_type, inputs, deps, gid, pid))
+        return nid
+
+    def _planner_add_expansion_point(self, pid, deps) -> str:
+        nid = self.alloc_node()
+        gid = self.alloc_graph()
+        self.submit(GraphCreated(gid, pid))
+        self.submit(AddNode(nid, None, "ExpansionPoint", {}, list(deps), gid, pid))
+        return nid
 
     def react(self, event) -> None:
         match event:
@@ -143,11 +176,18 @@ class EventLoop:
         dep_results = {d: self.ws.nodes[d].result
                        for d in rec.deps if d in self.ws.nodes}
         emit = None
+        add_node = None
+        add_ep = None
         if rec.node_type_is_planner():
             pid = rec.node_id
-            def emit(item):
-                self.submit(self._tag_emitter(item, pid))
-        return NodeContext(rec.node_id, rec.inputs, dep_results, emit)
+            def emit(item, _pid=pid):
+                self.submit(self._tag_emitter(item, _pid))
+            def add_node(node_type, inputs, deps=None, parent=None, _pid=pid):
+                return self._planner_add_node(_pid, node_type, inputs, deps, parent)
+            def add_ep(deps, _pid=pid):
+                return self._planner_add_expansion_point(_pid, deps)
+        return NodeContext(rec.node_id, rec.inputs, dep_results, emit,
+                           add_node=add_node, add_expansion_point=add_ep)
 
     def _tag_emitter(self, item, pid):
         from dataclasses import replace

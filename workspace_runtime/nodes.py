@@ -8,6 +8,8 @@ class NodeContext:
     inputs: dict
     dep_results: dict          # dep node_id -> result
     emit: Callable | None      # planners only; emits intent items
+    add_node: Callable | None = None
+    add_expansion_point: Callable | None = None
 
 NODE_IMPLS: dict[str, Callable[[NodeContext], Awaitable]] = {}
 
