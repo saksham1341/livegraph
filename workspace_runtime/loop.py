@@ -89,6 +89,8 @@ class EventLoop:
                 self._handle_failure(event.node_id)
                 self._drain_pending()
             case NodeCancelled():
+                for consumer in self.ws.rev_deps.get(event.node_id, set()):
+                    self._maybe_dispatch(consumer)   # surface born-dead consumers -> cancel
                 self._maybe_graph_complete(self.ws.graph_of(event.node_id))
             case NeedPlanner():
                 self._handle_need_planner(event)
@@ -192,12 +194,18 @@ class EventLoop:
                 if d not in cone:
                     survivor_ids.add(d)          # depended-on, outside the cone
         survivors = {}
+        pending = {}
         for d in survivor_ids:
             rec = self.ws.nodes.get(d)
-            if rec is not None and rec.status == Status.COMPLETE:
-                survivors[d] = rec.result
-        return {"reason": "REPAIR", "failed": failed,
-                "cancelled": cancelled, "survivors": survivors}
+            if rec is None:
+                continue
+            if rec.status == Status.COMPLETE:
+                survivors[d] = rec.result                     # done — reuse the result
+            elif rec.status in (Status.RUNNING, Status.PENDING):
+                pending[d] = {"node_type": rec.node_type,     # in-flight — optimistic wire
+                              "inputs": rec.inputs, "status": rec.status.name}
+        return {"reason": "REPAIR", "failed": failed, "cancelled": cancelled,
+                "survivors": survivors, "pending": pending}
 
     def _drain_pending(self) -> None:
         still = []
@@ -223,6 +231,16 @@ class EventLoop:
         rec = self.ws.nodes.get(node_id)
         if rec is None or rec.status != Status.PENDING:
             return
+        # Born-dead: a dep that reached a terminal state without a result can never
+        # satisfy us (e.g. an optimistically-wired PENDING input that failed/was cancelled
+        # before this node landed). Drop it — don't heal it. Whatever failed/cancelled that
+        # dep already owns a repair rebuilding that region toward the goal, which will
+        # reconstruct this node's deliverable in its fresh graph.
+        for d in rec.deps:
+            dr = self.ws.nodes.get(d)
+            if dr is not None and dr.status in (Status.FAILED, Status.CANCELLED):
+                self.submit(NodeCancelled(node_id))
+                return
         if self.ws.remaining_deps.get(node_id, 0) != 0:
             return
         if node_id in self.running:
