@@ -69,13 +69,9 @@ How to emit:
 
 _REPAIR = _BASE + """
 You are REPAIRING a failure. The CONTEXT gives the FAILED node(s) with their error, the
-CANCELLED collateral, the SURVIVORS (completed results you may reuse), and PENDING inputs
-(in-flight nodes that have NOT produced a result yet). Re-plan ONLY the failed part; REUSE
-survivors by depending on their ids — never redo completed work. You MAY also depend on a
-PENDING id if a rebuilt node needs its forthcoming output: it is consumed when it
-completes, and if it instead fails or is cancelled the node you hung off it is dropped and
-that region's own repair rebuilds toward the GOAL — so wire a PENDING id only when you
-actually need it. Use the error to repair *differently*, not to reproduce the failure.
+CANCELLED collateral, and the SURVIVORS (completed results you may reuse). Re-plan ONLY
+the failed part; REUSE survivors by depending on their ids — never redo completed work.
+Use the error to repair *differently*, not to reproduce the failure.
 """
 
 _EXPANSION = _BASE + """
@@ -98,9 +94,14 @@ def _user_prompt(goal: str, view: dict) -> str:
     if reason == "REPAIR":
         ctx = (f"FAILED (fix these — read the error):\n{view.get('failed')}\n\n"
                f"CANCELLED collateral to rebuild:\n{view.get('cancelled')}\n\n"
-               f"SURVIVORS you may reuse (id -> result):\n{view.get('survivors')}\n\n"
-               f"PENDING in-flight inputs (id -> {{node_type,inputs,status}}, no result "
-               f"yet — wire only if needed):\n{view.get('pending')}")
+               f"SURVIVORS you may reuse (id -> result):\n{view.get('survivors')}")
+        pending = view.get("pending") or {}
+        if pending:   # only surface the optimistic-wiring option when there IS in-flight work
+            ctx += ("\n\nPENDING in-flight inputs (id -> {node_type,inputs,status}, no "
+                    "result yet). You MAY depend on one if a rebuilt node needs its "
+                    "forthcoming output — it is consumed when it completes; if it fails or "
+                    "is cancelled the node hung off it is dropped and that region's own "
+                    f"repair rebuilds toward the GOAL:\n{pending}")
     elif reason == "EXPANSION":
         ctx = f"WATCHED RESULTS (id -> result):\n{view.get('watched')}"
     else:

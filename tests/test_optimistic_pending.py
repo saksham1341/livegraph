@@ -145,3 +145,14 @@ async def test_normal_cone_cancellation_does_not_misfire():
     assert reasons.count("REPAIR") == 1                           # no spurious repairs
     statuses = sorted(r.status.name for r in ws.nodes.values() if r.node_type == "OkTool")
     assert statuses == ["CANCELLED", "COMPLETE"]                  # a done, c collateral
+
+
+def test_repair_prompt_shows_pending_guidance_only_when_there_is_pending():
+    """The optimistic-wiring guidance must appear only when pending is non-empty, so an
+    ordinary repair (no in-flight deps) gets the clean prompt it had before the feature."""
+    from workspace_runtime.planning import _user_prompt
+    none = {"reason": "REPAIR", "failed": [], "cancelled": [], "survivors": {}, "pending": {}}
+    assert "PENDING" not in _user_prompt("g", none)
+    some = {"reason": "REPAIR", "failed": [], "cancelled": [], "survivors": {},
+            "pending": {"n5": {"node_type": "fetch", "inputs": {}, "status": "RUNNING"}}}
+    assert "PENDING" in _user_prompt("g", some)
